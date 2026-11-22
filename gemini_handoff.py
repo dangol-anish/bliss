@@ -18,7 +18,16 @@ SCHEMA = ROOT / "prompts/gemini_short_handoff.schema.json"
 router = APIRouter(prefix="/api/gemini-handoff")
 MAX_CHAPTERS = 50
 MAX_RESPONSE_CHARS = 200_000
-GENERIC_ROLE_WORDS = {"boss"}
+GENERIC_ROLE_WORDS = {
+    "a", "an", "assassin", "aunt", "baron", "bishop", "boss", "brother", "captain", "chief",
+    "commander", "count", "countess", "demon", "doctor", "duke", "elder", "emperor", "empress",
+    "father", "fiance", "friend", "general", "grace", "guard", "guildmaster", "healer", "hero", "her",
+    "highness", "his", "husband", "hunter", "king", "knight", "lady", "ladyship", "leader", "lord",
+    "lordship", "maid", "majesty", "master", "mentor", "mercenary", "mother", "my", "noble", "of", "old",
+    "our", "priest", "prince", "princess", "queen", "regressor", "saint",
+    "servant", "shepherd", "sister", "soldier", "sorcerer", "squire", "student", "sword", "teacher",
+    "the", "their", "thief", "uncle", "villain", "warrior", "wife", "wizard", "witch", "your", "young",
+}
 
 
 class SourceRequest(BaseModel):
@@ -54,10 +63,17 @@ def _source(downloads: Path, request: SourceRequest):
                 name = person.get("name", "").strip()
                 if name:
                     audience_label = person.get("role", "").strip()
-                    character_labels[name] = audience_label
+                    identity_words = {
+                        word for word in re.findall(r"[a-z0-9]+", name.casefold())
+                        if word not in GENERIC_ROLE_WORDS
+                    }
+                    if identity_words:
+                        character_labels[name] = audience_label
                     for alias in person.get("aliases", []):
                         if isinstance(alias, str) and alias.strip():
-                            character_labels[alias.strip()] = audience_label
+                            alias_words = set(re.findall(r"[a-z0-9]+", alias.casefold()))
+                            if identity_words.intersection(alias_words):
+                                character_labels[alias.strip()] = audience_label
                     cast[name.casefold()] = {
                         "source_name": name,
                         "audience_label": audience_label,
@@ -198,7 +214,8 @@ def _first_sentence(text):
 
 def _find_character_name(text, character_labels):
     for name, audience_label in character_labels.items():
-        if name.casefold() in GENERIC_ROLE_WORDS:
+        words = re.findall(r"[a-z0-9]+", name.casefold())
+        if words and all(word in GENERIC_ROLE_WORDS for word in words):
             continue
         if re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text, flags=re.IGNORECASE):
             return name, audience_label
@@ -269,7 +286,9 @@ def _validate_response(response, source, reference_order, character_labels, requ
                 if ref not in reference_order:
                     raise ValueError(f"Short {short_index}: unknown panel reference {chapter} / {panel_id}.")
                 if ref in used_references:
-                    raise ValueError(f"Panel {chapter} / {panel_id} is reused. Each panel can appear only once.")
+                    raise ValueError(
+                        f"Short {short_index}: panel {chapter} / {panel_id} is reused. Each panel can appear only once."
+                    )
                 order = reference_order[ref]
                 if order <= previous_order:
                     raise ValueError(f"Short {short_index}: panel references must follow source reading order.")
@@ -292,8 +311,8 @@ def _validate_response(response, source, reference_order, character_labels, requ
             raise ValueError(f"Short {short_index}: narration uses character name “{name}”. Replace it with the character’s clear role or relationship instead.")
         words = _word_count(spoken)
         sentences = _sentence_count(spoken)
-        if not 160 <= words <= 210:
-            raise ValueError(f"Short {short_index} has {words} spoken words; target 160–210.")
+        if not 200 <= words <= 210:
+            raise ValueError(f"Short {short_index} has {words} spoken words; target 200–210.")
         if sentences not in range(10, 13):
             raise ValueError(f"Short {short_index} has {sentences} sentences; target 10–12.")
         hook_words = _word_count(_first_sentence(spoken))
@@ -302,20 +321,14 @@ def _validate_response(response, source, reference_order, character_labels, requ
 
         stats = short.get("stats")
         if not isinstance(stats, dict):
-            raise ValueError(f"Short {short_index} needs a stats object.")
-        if stats.get("spoken_words") != words or stats.get("sentences") != sentences:
-            raise ValueError(
-                f"Short {short_index}: Gemini reports {stats.get('spoken_words')!r} words and "
-                f"{stats.get('sentences')!r} sentences, but Bliss counts {words} whitespace-separated "
-                f"narration words and {sentences} sentences. Correct the stats to match the narration."
-            )
+            stats = {}
+            short["stats"] = stats
         estimate = words / 3.5
-        try:
-            reported_seconds = float(stats.get("estimated_seconds"))
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"Short {short_index}: estimated_seconds must be numeric.") from exc
-        if abs(reported_seconds - estimate) > 0.6:
-            raise ValueError(f"Short {short_index}: estimated_seconds should be spoken_words divided by 3.5.")
+        # These are mechanical facts about the narration; Gemini's copied stats
+        # are often off by a little, so always replace them with Bliss's counts.
+        stats["spoken_words"] = words
+        stats["sentences"] = sentences
+        stats["estimated_seconds"] = round(estimate, 1)
         ending_type = stats.get("ending_type")
         if not isinstance(ending_type, str) or ending_type not in {"open_loop", "quip", "punchline"}:
             raise ValueError(f"Short {short_index}: ending_type must be open_loop, quip, or punchline.")
@@ -323,7 +336,8 @@ def _validate_response(response, source, reference_order, character_labels, requ
                         "sentences": sentences, "shots": len(shots)})
 
     return {"valid": True, "shorts": reports,
-            "note": "Structure, timing fields, cues and panel references pass. Check story accuracy against the saved text."}
+            "normalized_response": json.dumps(result, ensure_ascii=False, indent=2),
+            "note": "Bliss recalculated word, sentence and duration stats. Check story accuracy against the saved text."}
 
 
 def install(app, downloads):
