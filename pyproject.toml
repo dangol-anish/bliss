@@ -9,6 +9,7 @@ dependencies = [
     "pillow==10.4.0",
     "pymupdf==1.28.2",
     "uvicorn",
+    "yt-dlp",
 ]
 
 [project.optional-dependencies]

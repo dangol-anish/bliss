@@ -4,6 +4,7 @@ import json
 import logging
 import workflow_activity
 from chapter_operations import ChapterOperations
+from difflib import SequenceMatcher
 import re
 import shutil
 import subprocess
@@ -11,6 +12,7 @@ from contextlib import ExitStack
 from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event, Lock
 from uuid import UUID
 
 from fastapi import HTTPException, Request
@@ -62,29 +64,57 @@ class NoSpeechAudio(RuntimeError):
     pass
 
 
-async def capture_with_retry(script, target):
+class PreviewCancelled(RuntimeError):
+    pass
+
+
+def check_cancelled(cancel_event):
+    if cancel_event is not None and cancel_event.is_set():
+        raise PreviewCancelled("Preview stopped.")
+
+
+async def capture_with_retry(script, target, cancel_event=None):
     from aiohttp import ClientConnectionError, ClientPayloadError, ClientResponseError
     from edge_tts.exceptions import NoAudioReceived
 
     for attempt in range(3):
+        check_cancelled(cancel_event)
         try:
-            return await asyncio.wait_for(capture(script, target), timeout=180)
+            return await asyncio.wait_for(capture(script, target, cancel_event), timeout=180)
         except ClientResponseError as error:
             if error.status not in {408, 500, 502, 503, 504} or attempt == 2:
                 raise
         except (TimeoutError, ClientConnectionError, ClientPayloadError, NoAudioReceived, NoSpeechAudio):
             if attempt == 2:
                 raise
-        await asyncio.sleep(2 ** attempt)
+        for _ in range(20 * (2 ** attempt)):
+            check_cancelled(cancel_event)
+            await asyncio.sleep(0.1)
 
 
-async def capture(script, target):
+async def capture(script, target, cancel_event=None):
     from edge_tts import Communicate
 
     words = []
     with target.open("wb") as audio:
-        async for event in Communicate(script, VOICE, boundary="WordBoundary",
-                                       connect_timeout=10, receive_timeout=30).stream():
+        stream = Communicate(script, VOICE, boundary="WordBoundary",
+                             connect_timeout=10, receive_timeout=30).stream().__aiter__()
+        while True:
+            check_cancelled(cancel_event)
+            pending = asyncio.create_task(stream.__anext__())
+            while not pending.done():
+                done, _ = await asyncio.wait({pending}, timeout=0.2)
+                if not done:
+                    try:
+                        check_cancelled(cancel_event)
+                    except PreviewCancelled:
+                        pending.cancel()
+                        await asyncio.gather(pending, return_exceptions=True)
+                        raise
+            try:
+                event = pending.result()
+            except StopAsyncIteration:
+                break
             if event["type"] == "audio":
                 audio.write(event["data"])
             elif event["type"] == "WordBoundary":
@@ -95,11 +125,53 @@ async def capture(script, target):
 
 
 def match_cues(script, cues, words):
-    # Compare letters and numbers so punctuation and contractions do not shift word offsets.
+    # Edge TTS can omit WordBoundary events for a stretch while still returning
+    # complete audio. Align the text it did return, then interpolate cue times
+    # through missing spans instead of rejecting an otherwise usable voiceover.
     characters = list(re.finditer(r"[^\W_]", script))
     spoken = [(char.lower(), time) for word, time in words for char in word if char.isalnum()]
-    if "".join(item.group().lower() for item in characters) != "".join(char for char, _ in spoken):
-        raise ValueError("The voiceover word timings did not match the script.")
+    if not characters or not spoken:
+        raise ValueError("The voiceover has no usable word timings.")
+
+    expected = [item.group().lower() for item in characters]
+    received = [char for char, _ in spoken]
+    matcher = SequenceMatcher(None, expected, received, autojunk=False)
+    aligned = [None] * len(characters)
+    for tag, script_start, script_end, spoken_start, spoken_end in matcher.get_opcodes():
+        if tag == "equal":
+            for offset in range(script_end - script_start):
+                aligned[script_start + offset] = spoken[spoken_start + offset][1]
+        elif tag == "replace" and spoken_start < spoken_end:
+            script_span = script_end - script_start
+            spoken_span = spoken_end - spoken_start
+            for offset in range(script_span):
+                index = spoken_start + min(spoken_span - 1, offset * spoken_span // max(1, script_span))
+                aligned[script_start + offset] = spoken[index][1]
+
+    # Fill omitted boundary spans between the nearest timestamps. At the edges,
+    # clamp to the closest real boundary so no panel cue can drift past the audio.
+    known = [index for index, value in enumerate(aligned) if value is not None]
+    if not known:
+        start, finish = spoken[0][1], spoken[-1][1]
+        aligned = [start + (finish - start) * index / max(1, len(aligned) - 1)
+                   for index in range(len(aligned))]
+    else:
+        first = known[0]
+        aligned[:first] = [aligned[first]] * first
+        previous = first
+        for following in known[1:]:
+            gap = following - previous
+            if gap > 1:
+                start, finish = aligned[previous], aligned[following]
+                for index in range(previous + 1, following):
+                    aligned[index] = start + (finish - start) * (index - previous) / gap
+            previous = following
+        aligned[previous + 1:] = [aligned[previous]] * (len(aligned) - previous - 1)
+
+    if matcher.ratio() < 0.65:
+        logging.warning("Voiceover word-boundary text only aligned %.0f%% with the script; using proportional fallback timings.",
+                        matcher.ratio() * 100)
+
     frames = []
     cursor = 0
     for panel, offset in cues:
@@ -107,12 +179,12 @@ def match_cues(script, cues, words):
             cursor += 1
         if cursor == len(characters):
             raise ValueError(f"Missing voiceover timing for {panel}.")
-        frame = round(spoken[cursor][1] / SPEED * FPS) if frames else 0
+        frame = round(aligned[cursor] / SPEED * FPS) if frames else 0
         frames.append((panel, max(frame, frames[-1][1] + 1) if frames else 0))
     return frames
 
 
-def audio_track(folder, script):
+def audio_track(folder, script, cancel_event=None):
     key = digest([VOICE, SPEED, script, 1])
     cache = folder / "audio" / key
     if not (cache / "voice.wav").is_file() or not (cache / "words.json").is_file():
@@ -120,9 +192,11 @@ def audio_track(folder, script):
         with TemporaryDirectory(dir=cache.parent) as temporary:
             work = Path(temporary)
             raw = work / "raw.mp3"
-            words = asyncio.run(capture_with_retry(script, raw))
+            words = asyncio.run(capture_with_retry(script, raw, cancel_event))
+            check_cancelled(cancel_event)
             subprocess.run(["ffmpeg", "-v", "error", "-i", str(raw), "-af", f"atempo={SPEED}",
                             str(work / "voice.wav")], check=True, timeout=60)
+            check_cancelled(cancel_event)
             raw.unlink()
             (work / "words.json").write_text(json.dumps(words))
             work.rename(cache)
@@ -203,14 +277,16 @@ def apply_watermark(canvas):
     canvas.paste(watermark, (width - watermark.width - 22, height - watermark.height - 18), watermark)
 
 
-def render(folder, source, beats, target, report, *, opening_bell=False, size=SIZE, panel_image=None, continuous_motion=True):
+def render(folder, source, beats, target, report, *, opening_bell=False, size=SIZE, panel_image=None, continuous_motion=True, cancel_event=None):
+    check_cancelled(cancel_event)
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise ValueError("Install FFmpeg to generate a preview.")
     if opening_bell and not BELL.is_file():
         raise ValueError("Copy episode-one-bell.mp3 into the Bliss data folder to render Episode 1.")
     script, cues = spoken_track(beats)
     report(5)
-    audio, words = audio_track(target.parent, script)
+    audio, words = audio_track(target.parent, script, cancel_event)
+    check_cancelled(cancel_event)
     frames = match_cues(script, cues, words)
     duration = float(subprocess.check_output([
         "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
@@ -252,6 +328,7 @@ def render(folder, source, beats, target, report, *, opening_bell=False, size=SI
                 total_frames = max(frames[-1][1] + 1, round(duration * FPS))
                 try:
                     for index, (panel, frame) in enumerate(frames):
+                        check_cancelled(cancel_event)
                         next_frame = frames[index + 1][1] if index + 1 < len(frames) else total_frames
                         count = next_frame - frame
                         move = "in" if index == 0 else MOVES[(index - 1) % len(MOVES)]
@@ -277,6 +354,8 @@ def render(folder, source, beats, target, report, *, opening_bell=False, size=SI
                                 background.paste(layer, (0, 0), layer)
                             travel = count - 1 if continuous_motion else min(count - 1, 6 if index == 0 else 8)
                             for step in range(count):
+                                if step % 5 == 0:
+                                    check_cancelled(cancel_event)
                                 if step <= travel:
                                     phase = step / travel if travel else 1
                                     if not continuous_motion:
@@ -319,7 +398,7 @@ def chapter_range(downloads, series, chapter, end_chapter):
     return chapters[start:end + 1]
 
 
-def join_previews(clips, target):
+def join_previews(clips, target, cancel_event=None):
     if not shutil.which("ffmpeg"):
         raise ValueError("Install FFmpeg to generate a preview.")
     with TemporaryDirectory(dir=target.parent) as temporary:
@@ -334,18 +413,27 @@ def join_previews(clips, target):
         (work / "chapters.ffconcat").write_text(
             "ffconcat version 1.0\n" + "".join(f"file {index}.mp4\n" for index in range(len(clips)))
         )
-        subprocess.run([
+        encoder = subprocess.Popen([
             "ffmpeg", "-v", "error", "-nostdin", "-f", "concat", "-i", "chapters.ffconcat",
             "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", "-movflags", "+faststart", "preview.mp4",
-        ], cwd=work, check=True, capture_output=True, text=True)
+        ], cwd=work, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        while encoder.poll() is None:
+            if cancel_event is not None and cancel_event.wait(0.2):
+                encoder.kill()
+                encoder.wait()
+                raise PreviewCancelled("Preview stopped.")
+        if encoder.returncode:
+            raise RuntimeError(encoder.stderr.read() or "FFmpeg could not join the preview chapters.")
+        check_cancelled(cancel_event)
         (work / "preview.mp4").replace(target)
 
 
 def install(app, downloads, *, lock=None):
     if lock is None:
         lock = ChapterOperations()
-    progress = None
-    percent = 0
+    progress = {}
+    jobs = {}
+    progress_lock = Lock()
 
     def ready(series, chapter, *, first):
         selected = accepted_selection(downloads, series, chapter)
@@ -385,38 +473,58 @@ def install(app, downloads, *, lock=None):
     @app.get("/api/preview/progress/{progress_id}")
     def preview_progress(progress_id: UUID, request: Request):
         local_request(request)
-        return {"percent": percent if progress == progress_id else None}
+        with progress_lock:
+            return {"percent": progress.get(progress_id), "stopping": bool(jobs.get(progress_id) and jobs[progress_id].is_set())}
+
+    @app.post("/api/preview/cancel/{progress_id}")
+    def cancel_preview(progress_id: UUID, request: Request):
+        local_request(request)
+        with progress_lock:
+            job = jobs.get(progress_id)
+            if job is not None:
+                job.set()
+        return {"stopping": job is not None}
 
     @app.post("/api/preview/generate")
     @workflow_activity.track("preview", "Rendering preview")
     def generate(body: PreviewRequest, request: Request):
-        nonlocal progress, percent
         local_request(request)
-        lock.acquire("rendering a preview")
+        lease = None
+        cancel_event = Event()
         try:
+            chapters = chapter_range(downloads, body.series, body.chapter, body.end_chapter)
+            lease = lock.acquire("rendering a preview", chapters)
+            with progress_lock:
+                jobs[body.progress_id] = cancel_event
+                progress[body.progress_id] = 0
             clips, key, target = prepare(body.series, body.chapter, body.end_chapter)
             if key != body.key:
                 raise HTTPException(409, "The selected chapters changed. Select them again.")
-            percent = 0
-            progress = body.progress_id
-
             def report(value):
-                nonlocal percent
-                percent = max(percent, value)
-                workflow_activity.report(body.progress_id, percent)
+                with progress_lock:
+                    progress[body.progress_id] = max(progress.get(body.progress_id, 0), value)
+                    current = progress[body.progress_id]
+                workflow_activity.report(body.progress_id, current)
 
             if not target.is_file():
                 limit = 95 if len(clips) > 1 else 100
                 for index, (selected, source, _, clip, opening_bell) in enumerate(clips):
+                    check_cancelled(cancel_event)
                     if not clip.is_file():
                         beats = [beat for reply in selected["replies"] for beat in reply["beats"]]
                         render(selected["folder"], source, beats, clip,
-                               lambda value: report(limit * (index * 100 + value) // (len(clips) * 100)), opening_bell=opening_bell)
+                               lambda value: report(limit * (index * 100 + value) // (len(clips) * 100)), opening_bell=opening_bell,
+                               cancel_event=cancel_event)
                     report(limit * (index + 1) // len(clips))
                 if len(clips) > 1:
-                    join_previews([clip[3] for clip in clips], target)
+                    join_previews([clip[3] for clip in clips], target, cancel_event)
+            check_cancelled(cancel_event)
             report(100)
             return {"key": key, "ready": True}
+        except PreviewCancelled:
+            return {"cancelled": True}
+        except HTTPException:
+            raise
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         except ImportError as exc:
@@ -425,8 +533,11 @@ def install(app, downloads, *, lock=None):
             logging.exception("Preview rendering failed")
             raise HTTPException(502, "Could not generate the preview. Check the speech connection and try again.") from exc
         finally:
-            progress = None
-            lock.release()
+            with progress_lock:
+                progress.pop(body.progress_id, None)
+                jobs.pop(body.progress_id, None)
+            if lease:
+                lock.release(lease)
 
     @app.get("/api/preview/video/{key}")
     def preview_video(key: str, series: str, chapter: str, request: Request,

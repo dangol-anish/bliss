@@ -25,6 +25,8 @@ export function RecapPreview() {
   const [error, setError] = useState("");
   const [progressId, setProgressId] = useState(null);
   const [percent, setPercent] = useState(0);
+  const [stopping, setStopping] = useState(false);
+  const [stopped, setStopped] = useState(false);
 
   useEffect(() => {
     function refresh(event) {
@@ -89,17 +91,36 @@ export function RecapPreview() {
     const id = crypto.randomUUID();
     setProgressId(id);
     setPercent(0);
+    setStopping(false);
+    setStopped(false);
     setError("");
     try {
-      setDetails(await request("/api/preview/generate", {
+      const result = await request("/api/preview/generate", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ series, chapter, end_chapter: endChapter, key: details.key, progress_id: id }),
-      }));
-      setPercent(100);
+      });
+      if (result.cancelled) {
+        setStopped(true);
+      } else {
+        setDetails(result);
+        setPercent(100);
+      }
     } catch (err) {
       setError(err.message);
     } finally {
       setProgressId(null);
+      setStopping(false);
+    }
+  }
+
+  async function stop() {
+    if (!progressId || stopping) return;
+    setStopping(true);
+    try {
+      await request(`/api/preview/cancel/${progressId}`, { method: "POST" });
+    } catch (err) {
+      setError(err.message);
+      setStopping(false);
     }
   }
 
@@ -142,11 +163,15 @@ export function RecapPreview() {
         <Button type="button" disabled={!details || !!progressId || !!video} onClick={generate}>
           Generate Preview
         </Button>
+        {progressId && <Button type="button" variant="outline" disabled={stopping} onClick={stop}>
+          {stopping ? "Stopping…" : "Stop"}
+        </Button>}
         {video && <Button asChild variant="outline"><a href={`${video}&download=true`} download>Download</a></Button>}
       </div>
       {progressId && (
-        <p role="status" aria-label="Preview progress" className="text-sm text-muted-foreground">{percent}%</p>
+        <p role="status" aria-label="Preview progress" className="text-sm text-muted-foreground">{stopping ? "Stopping…" : `${percent}%`}</p>
       )}
+      {stopped && <p role="status" className="text-sm text-muted-foreground">Preview stopped.</p>}
       {error && <p role="alert" className="text-sm text-muted-foreground">{error}</p>}
       {video && (
         <video key={video} src={video} controls playsInline preload="metadata"

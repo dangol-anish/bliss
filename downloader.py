@@ -3,7 +3,7 @@ import json
 import logging
 import re
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from decimal import Decimal
 from html.parser import HTMLParser
@@ -42,8 +42,8 @@ class DownloadCancelled(Exception):
 
 
 class DownloadCancellation:
-    def __init__(self, reserve_series=None):
-        self.reserve_series = reserve_series
+    def __init__(self, reserve_chapter=None):
+        self.reserve_chapter = reserve_chapter
         self.lock = Lock()
         self.cancelled = False
         self.cancel_event = Event()
@@ -71,6 +71,9 @@ class DownloadCancellation:
             self.finished = True
             if self.cancelled:
                 raise DownloadCancelled
+
+    def chapter(self, folder):
+        return self.reserve_chapter(folder) if self.reserve_chapter else nullcontext()
 
 
 @contextmanager
@@ -326,8 +329,12 @@ def chapter_directory(directory: Path, identity: str, title: str, position: int)
     for folder in directory.iterdir():
         marker = folder / ".bliss-chapter"
         if folder.is_dir() and not folder.is_symlink() and marker.is_file():
-            if marker.read_text() == identity:
-                return folder
+            try:
+                if marker.read_text() == identity:
+                    return folder
+            except OSError:
+                # A concurrent backup may move another chapter during this scan.
+                continue
 
     for number in count(1):
         target = directory / (label if number == 1 else f"{label} ({number})")
@@ -419,8 +426,7 @@ def _download_series(url, start, end, root, report_progress, cancellation, creat
     first, last = start or 1, end or len(chapters)
     if not 1 <= first <= last <= len(chapters):
         raise ValueError(f"Enter a chapter position from 1 to {len(chapters)}.")
-    directory = series_directory(root, series, title, created=created,
-                                 reserve_series=cancellation.reserve_series)
+    directory = series_directory(root, series, title, created=created)
     hosts, referer = (WEBTOON_IMAGES, WEBTOON_ROOT) if is_webtoon else (WEEB_IMAGES, WEEB_ROOT)
     total = last - first + 1
     completed = 0
@@ -433,20 +439,22 @@ def _download_series(url, start, end, root, report_progress, cancellation, creat
         cancellation.check()
         identity = chapter.id if re.fullmatch(r"[A-Za-z0-9]+", chapter.id) else str(position)
         target = chapter_directory(directory, identity, chapter.title, position)
-        if target.is_dir():
-            completed += 1
-            report()
-            continue
         try:
-            with TemporaryDirectory(prefix=".chapter-", dir=directory) as temp:
-                staging = Path(temp) / "pages"
-                staging.mkdir()
-                images = chapter_images(chapter, is_webtoon, cancellation=cancellation)
-                download_pages(images, staging, hosts, referer, is_webtoon, cancellation, report)
-                (staging / ".bliss-chapter").write_text(identity)
+            with cancellation.chapter(target):
                 cancellation.check()
-                staging.rename(target)
-                created.append(target)
+                if target.is_dir():
+                    completed += 1
+                    report()
+                    continue
+                with TemporaryDirectory(prefix=".chapter-", dir=directory) as temp:
+                    staging = Path(temp) / "pages"
+                    staging.mkdir()
+                    images = chapter_images(chapter, is_webtoon, cancellation=cancellation)
+                    download_pages(images, staging, hosts, referer, is_webtoon, cancellation, report)
+                    (staging / ".bliss-chapter").write_text(identity)
+                    cancellation.check()
+                    staging.rename(target)
+                    created.append(target)
         except (DownloadError, ValueError, OSError) as exc:
             raise DownloadError(f"{chapter.title or position}: {exc} ({completed} chapters already saved.)") from exc
         completed += 1

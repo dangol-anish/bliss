@@ -39,7 +39,6 @@ router = APIRouter(prefix="/api/narration")
 state_lock = Lock()
 cancel = Event()
 active = None
-shorts_running = False
 ACTIVITY = {
     "opening_tab": "Opening AI Studio", "configuring": "Configuring AI Studio",
     "checking_schema": "Verifying Structured outputs", "inserting_prompt": "Adding the prompt",
@@ -413,7 +412,7 @@ def view(selected):
             )}
 
 
-def run_queue(downloads, selected, review=False):
+def run_queue(downloads, selected, review, chapter_operations, lease):
     global active
     replies = selected["replies"][:]
     key = selected["key"]
@@ -500,12 +499,14 @@ def run_queue(downloads, selected, review=False):
     finally:
         with state_lock:
             active["running"] = False
+        if chapter_operations and lease:
+            chapter_operations.release(lease)
 
 
-def start_queue(downloads, selected, retry, review=False):
+def start_queue(downloads, selected, retry, review=False, chapter_operations=None):
     global active
     with state_lock:
-        if shorts_running or (active and active["running"]):
+        if active and active["running"]:
             raise HTTPException(409, "An AI Studio job is already running.")
         if selected["accepted"]:
             raise ValueError("This chapter's narration is already complete.")
@@ -513,11 +514,18 @@ def start_queue(downloads, selected, retry, review=False):
             raise ValueError("Check the last AI Studio request and confirm that you want to send this batch again.")
         if len(selected["replies"]) < len(selected["batches"]) and not studio_bridge.connection_view()["connected"]:
             raise ValueError("Connect the Bliss extension to your AI Studio tab first.")
+        lease = chapter_operations.acquire("narrating a chapter", [selected["folder"]]) if chapter_operations else None
         cancel.clear()
         active = {"running": True, "status": "running", "message": "Connecting to AI Studio",
                   "series": selected["series"], "chapter": selected["chapter"],
                   "key": selected["key"], "completed": len(selected["replies"]), "total": len(selected["batches"])}
-        Thread(target=run_queue, args=(downloads, selected, review), daemon=True).start()
+        try:
+            Thread(target=run_queue, args=(downloads, selected, review, chapter_operations, lease), daemon=True).start()
+        except BaseException:
+            active["running"] = False
+            if chapter_operations and lease:
+                chapter_operations.release(lease)
+            raise
 
 
 def play_pause_sound():
@@ -555,7 +563,7 @@ class NarrationSelection(BaseModel):
     review: bool = False
 
 
-def install(app, downloads):
+def install(app, downloads, chapter_operations=None):
     @router.get("/chapter")
     def chapter_view(series: str, chapter: str, request: Request, revision: str | None = None):
         studio_bridge.local_request(request)
@@ -580,7 +588,7 @@ def install(app, downloads):
     def start(body: NarrationSelection, request: Request):
         studio_bridge.local_request(request)
         try:
-            start_queue(downloads, load_checked(body), body.retry, body.review)
+            start_queue(downloads, load_checked(body), body.retry, body.review, chapter_operations)
             return {"started": True}
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc

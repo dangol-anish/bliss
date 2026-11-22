@@ -1,6 +1,7 @@
 import logging
 import subprocess
 from pathlib import Path
+from threading import Lock
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -11,6 +12,7 @@ from chapter_backup import move_backup
 from chapter_operations import ChapterOperations
 from desktop import choose_backup_folder, open_folder
 import narration
+import gemini_handoff
 import workflow_activity
 from studio_bridge import local_request
 
@@ -20,7 +22,6 @@ from narration import install as install_narration
 from panel_detection import detect_panels
 from panel_review import PREVIEW_ROWS, image_bytes, open_strip, read_review, save_review, stitched_series, latest_strip, strip_source
 from recap_preview import install as install_preview
-from shorts import install as install_shorts
 from renumber import chapter_folder, chapter_images, directories, downloaded_series, renumber_chapter
 
 
@@ -31,7 +32,8 @@ ROOT = Path(__file__).resolve().parent
 DOWNLOADS = ROOT / "data" / "downloads"
 app = FastAPI()
 chapter_operations = ChapterOperations()
-active_progress: tuple[UUID | None, int] = (None, 0)
+active_progress: dict[UUID, int] = {}
+progress_lock = Lock()
 download_progress_state: tuple[UUID | None, int] = (None, 0)
 active_download: tuple[UUID | None, DownloadCancellation] | None = None
 
@@ -55,9 +57,9 @@ class BatchDownloadRequest(BaseModel):
 @app.get("/api/panels/progress/{progress_id}")
 @app.get("/api/stitch/progress/{progress_id}")
 def download_progress(progress_id: UUID, response: Response):
-    active_id, percent = active_progress
     response.headers["Cache-Control"] = "no-store"
-    return {"percent": percent if active_id == progress_id else None}
+    with progress_lock:
+        return {"percent": active_progress.get(progress_id)}
 
 
 @app.get("/api/download/progress/{progress_id}")
@@ -94,10 +96,6 @@ def workflow_status(response: Response):
                            "label": job.get("message") or "Narrating",
                            "series": job.get("series"), "chapter": job.get("chapter"),
                            "percent": 100 * job.get("completed", 0) // total if total else None})
-    short = app.state.shorts_activity()
-    if short.get("running"):
-        operations.append({**short.get("selection", {}), "id": "shorts", "stage": "shorts",
-                           "label": short.get("message") or "Creating Short", "percent": short.get("percent")})
     return operations
 
 
@@ -130,7 +128,7 @@ def batch_download(request: BatchDownloadRequest):
 def run_download(progress_id, operation):
     global active_download
     chapter_operations.acquire_download()
-    cancellation = DownloadCancellation(chapter_operations.reserve_download_series)
+    cancellation = DownloadCancellation(chapter_operations.reserve_chapter)
     progress_id = progress_id or uuid4()
 
     def report_progress(percent):
@@ -192,12 +190,14 @@ def selected_chapters(request):
 
 
 def process_chapters(request, action, operation, *, progress_id=None):
-    global active_progress
-    chapter_operations.acquire("stitching chapters" if operation == "stitch" else "renumbering pages")
+    lease = None
     try:
         if progress_id is not None:
-            active_progress = (progress_id, 0)
+            with progress_lock:
+                active_progress[progress_id] = 0
         chapters = selected_chapters(request)
+        description = "stitching chapters" if operation == "stitch" else "renumbering pages"
+        lease = chapter_operations.acquire(description, chapters)
         results = []
         for folder in chapters:
             try:
@@ -205,16 +205,17 @@ def process_chapters(request, action, operation, *, progress_id=None):
                     result = action(folder)
                 else:
                     def report_progress(fraction):
-                        global active_progress
                         # Reserve the last part of each chapter for writing its PDF.
                         percent = int(100 * (len(results) + 0.99 * fraction) / len(chapters))
-                        active_progress = (progress_id, percent)
+                        with progress_lock:
+                            active_progress[progress_id] = percent
                         workflow_activity.report(progress_id, percent)
 
                     result = action(folder, report_progress=report_progress)
                 results.append(result)
                 if progress_id is not None:
-                    active_progress = (progress_id, 100 * len(results) // len(chapters))
+                    with progress_lock:
+                        active_progress[progress_id] = 100 * len(results) // len(chapters)
             except ValueError as exc:
                 raise HTTPException(400, f"{folder.name}: {exc} ({len(results)} chapters finished.)") from exc
             except (OSError, RuntimeError) as exc:
@@ -223,7 +224,11 @@ def process_chapters(request, action, operation, *, progress_id=None):
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     finally:
-        chapter_operations.release()
+        if progress_id is not None:
+            with progress_lock:
+                active_progress.pop(progress_id, None)
+        if lease:
+            chapter_operations.release(lease)
 
 
 @app.get("/api/stitch/series")
@@ -361,16 +366,15 @@ def panel_tile(index: int, series: str, chapter: str, source: str):
 @app.post("/api/panels/detect")
 @workflow_activity.track("panels", "Detecting panels")
 def panel_detect(request: PanelDetection):
-    global active_progress
     try:
         folder = chapter_folder(DOWNLOADS, request.series, request.chapter)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    chapter_operations.acquire_detection(folder.parent, request.chapter)
+    lease = chapter_operations.acquire_detection(folder, request.chapter)
 
     def report(percent):
-        global active_progress
-        active_progress = (request.progress_id, percent)
+        with progress_lock:
+            active_progress[request.progress_id] = percent
         workflow_activity.report(request.progress_id, percent)
 
     try:
@@ -389,15 +393,18 @@ def panel_detect(request: PanelDetection):
         logging.getLogger(__name__).exception("Panel detection failed")
         raise HTTPException(500, "Could not detect panels in this chapter.") from exc
     finally:
-        chapter_operations.release_detection()
+        with progress_lock:
+            active_progress.pop(request.progress_id, None)
+        chapter_operations.release_detection(lease)
 
 
 @app.put("/api/panels/chapter", status_code=204)
 @workflow_activity.track("panels", "Saving panel review")
 def panel_save(request: PanelEdit):
-    chapter_operations.acquire("saving panel edits")
+    lease = None
     try:
         folder = chapter_folder(DOWNLOADS, request.series, request.chapter)
+        lease = chapter_operations.acquire("saving panel edits", [folder])
         with open_strip(folder, request.source) as (strip, source):
             if any(not (0 <= x1 < x2 <= PAGE_WIDTH and 0 <= y1 < y2 <= strip.height)
                    for x1, y1, x2, y2 in request.boxes):
@@ -411,7 +418,8 @@ def panel_save(request: PanelEdit):
         logging.getLogger(__name__).exception("Could not write panel review")
         raise HTTPException(500, "Could not save the panel review.") from exc
     finally:
-        chapter_operations.release()
+        if lease:
+            chapter_operations.release(lease)
 
 
 class StripSplit(ChapterSelection):
@@ -421,9 +429,11 @@ class StripSplit(ChapterSelection):
 
 
 def process_split(request: StripSplit, *, save=False):
-    chapter_operations.acquire("saving split images" if save else "finding split points")
+    lease = None
     try:
         folder = chapter_folder(DOWNLOADS, request.series, request.chapter)
+        description = "saving split images" if save else "finding split points"
+        lease = chapter_operations.acquire(description, [folder])
         with open_strip(folder, exact=True) as (strip, source):
             boxes = read_review(folder, source)
             if boxes is None:
@@ -440,7 +450,8 @@ def process_split(request: StripSplit, *, save=False):
         logging.getLogger(__name__).exception("Could not split the chapter strip")
         raise HTTPException(500, "Could not split the chapter strip.") from exc
     finally:
-        chapter_operations.release()
+        if lease:
+            chapter_operations.release(lease)
 
 
 @app.post("/api/split/preview")
@@ -503,24 +514,22 @@ def run_backup(entries, request):
     destination = Path(choice).resolve()
     if destination.is_relative_to(DOWNLOADS.resolve()):
         raise HTTPException(400, "Choose a folder outside Bliss downloads.")
-    chapter_operations.acquire("backing up chapters")
+    lease = None
     try:
-        with narration.state_lock:
-            if narration.active and narration.active["running"]:
-                raise HTTPException(409, "Wait for the current narration to finish.")
-            selections = [selected_chapters(entry) for entry in entries]
-            seen = set()
-            for chapters in selections:
-                if seen.intersection(chapters):
-                    raise ValueError("Backup ranges overlap. Select each chapter once.")
-                seen.update(chapters)
-            results = []
-            for entry, chapters in zip(entries, selections):
-                try:
-                    target, checkpoint = move_backup(chapters, destination)
-                except (ValueError, OSError) as exc:
-                    raise ValueError(f"{entry.series}: {exc} ({len(results)} archives completed.)") from exc
-                results.append({"file": target.name, "location": str(target.parent), "checkpoint": checkpoint})
+        selections = [selected_chapters(entry) for entry in entries]
+        seen = set()
+        for chapters in selections:
+            if seen.intersection(chapters):
+                raise ValueError("Backup ranges overlap. Select each chapter once.")
+            seen.update(chapters)
+        lease = chapter_operations.acquire("backing up chapters", seen)
+        results = []
+        for entry, chapters in zip(entries, selections):
+            try:
+                target, checkpoint = move_backup(chapters, destination)
+            except (ValueError, OSError) as exc:
+                raise ValueError(f"{entry.series}: {exc} ({len(results)} archives completed.)") from exc
+            results.append({"file": target.name, "location": str(target.parent), "checkpoint": checkpoint})
         return results
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -528,10 +537,11 @@ def run_backup(entries, request):
         logging.exception("Could not archive the selected chapters")
         raise HTTPException(500, "Could not finish moving the chapters. Check the destination and available space.") from exc
     finally:
-        chapter_operations.release()
+        if lease:
+            chapter_operations.release(lease)
 
 
-install_narration(app, DOWNLOADS)
+install_narration(app, DOWNLOADS, chapter_operations)
+gemini_handoff.install(app, DOWNLOADS)
 install_preview(app, DOWNLOADS, lock=chapter_operations)
-install_shorts(app, DOWNLOADS, lock=chapter_operations)
 app.mount("/", StaticFiles(directory=ROOT / "frontend", html=True))

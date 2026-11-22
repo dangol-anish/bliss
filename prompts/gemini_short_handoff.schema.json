@@ -1,0 +1,79 @@
+{
+  "type": "object",
+  "properties": {
+    "series": {
+      "type": "string",
+      "description": "Exact manhwa series name supplied in the source."
+    },
+    "shorts": {
+      "type": "array",
+      "description": "Return exactly the requested number of distinct Shorts; the request will be between one and three.",
+      "minItems": 1,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "A 5–9 word curiosity or payoff promise. Do not use unexplained character names."
+          },
+          "beats": {
+            "type": "array",
+            "description": "Ordered narration beats with timestamped panel cues.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "timestamp": {
+                  "type": "string",
+                  "description": "Beat start time in [m:ss] format; the first beat is [0:00]."
+                },
+                "narration": {
+                  "type": "string",
+                  "description": "Spoken narration for this beat. Use role labels, not character names."
+                },
+                "shots": {
+                  "type": "array",
+                  "description": "Five to twenty-four ordered panel cues per Short, using supplied chapter and panel IDs only.",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "chapter": { "type": "string" },
+                      "panel_id": { "type": "string" },
+                      "cue": {
+                        "type": "string",
+                        "description": "A short, unique, exact substring of this beat's narration."
+                      }
+                    },
+                    "required": ["chapter", "panel_id", "cue"]
+                  }
+                }
+              },
+              "required": ["timestamp", "narration", "shots"]
+            }
+          },
+          "stats": {
+            "type": "object",
+            "properties": {
+              "spoken_words": {
+                "type": "integer",
+                "description": "Whitespace-separated spoken narration words only."
+              },
+              "estimated_seconds": {
+                "type": "number",
+                "description": "spoken_words divided by 3.5, rounded to one decimal place."
+              },
+              "sentences": { "type": "integer" },
+              "ending_type": {
+                "type": "string",
+                "enum": ["open_loop", "quip", "punchline"]
+              }
+            },
+            "required": ["spoken_words", "estimated_seconds", "sentences", "ending_type"]
+          }
+        },
+        "required": ["title", "beats", "stats"]
+      }
+    }
+  },
+  "required": ["series", "shorts"]
+}

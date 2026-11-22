@@ -1,4 +1,4 @@
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ChapterBatch } from "./chapter-batch.jsx";
@@ -7,10 +7,10 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Narration } from "./narration.jsx";
+import { GeminiHandoff } from "./gemini-handoff.jsx";
 import { RecapPreview } from "./recap-preview.jsx";
 import { Panels } from "./panels.jsx";
 import { SplitStrip } from "./split-strip.jsx";
-import { Shorts } from "./shorts.jsx";
 import { Stitch } from "./stitch.jsx";
 import { WorkflowActivity } from "./workflow-activity.jsx";
 
@@ -23,7 +23,7 @@ function subscribeToStep(callback) {
 
 function currentStep() {
   const hash = window.location.hash;
-  return ["#stitch", "#panels", "#split-strip", "#narration", "#preview", "#shorts", "#backup"].includes(hash) ? hash : "#downloader";
+  return ["#stitch", "#panels", "#split-strip", "#narration", "#gemini-handoff", "#preview", "#backup"].includes(hash) ? hash : "#downloader";
 }
 
 function DownloadRows() {
@@ -68,11 +68,26 @@ function DownloadRows() {
 
 function DownloaderLayout() {
   const step = useSyncExternalStore(subscribeToStep, currentStep);
+  const sectionName = {
+    "#downloader": "Downloader",
+    "#stitch": "Stitch",
+    "#panels": "Panels",
+    "#split-strip": "Split Strip",
+    "#narration": "Narration",
+    "#gemini-handoff": "Gemini Handoff",
+    "#preview": "Preview",
+    "#backup": "Backup",
+  }[step];
+
+  useEffect(() => {
+    document.title = `Bliss - [${sectionName}]`;
+  }, [sectionName]);
+
   const stitchSelected = step === "#stitch";
   const panelsSelected = step === "#panels";
   const previewSelected = step === "#preview";
   const narrationSelected = step === "#narration";
-  const shortsSelected = step === "#shorts";
+  const geminiHandoffSelected = step === "#gemini-handoff";
   const backupSelected = step === "#backup";
   const splitSelected = step === "#split-strip";
 
@@ -96,11 +111,11 @@ function DownloaderLayout() {
           <Button asChild variant={narrationSelected ? "secondary" : "ghost"} className="w-full justify-start">
             <a href="#narration" aria-current={narrationSelected ? "page" : undefined}>Narration</a>
           </Button>
+          <Button asChild variant={geminiHandoffSelected ? "secondary" : "ghost"} className="w-full justify-start">
+            <a href="#gemini-handoff" aria-current={geminiHandoffSelected ? "page" : undefined}>Gemini Handoff</a>
+          </Button>
           <Button asChild variant={previewSelected ? "secondary" : "ghost"} className="w-full justify-start">
             <a href="#preview" aria-current={previewSelected ? "page" : undefined}>Preview</a>
-          </Button>
-          <Button asChild variant={shortsSelected ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#shorts" aria-current={shortsSelected ? "page" : undefined}>Shorts</a>
           </Button>
           <Button asChild variant={backupSelected ? "secondary" : "ghost"} className="w-full justify-start">
             <a href="#backup" aria-current={backupSelected ? "page" : undefined}>Backup</a>
@@ -136,13 +151,17 @@ function DownloaderLayout() {
           <Narration />
         </main>
       )}
+      {geminiHandoffSelected && (
+        <main aria-label="Gemini Handoff" className={workspaceClass}>
+          <GeminiHandoff />
+        </main>
+      )}
       {previewSelected && (
         <main aria-label="Preview" className={workspaceClass}>
           <div className="mb-3"><ChapterBatch section="preview" /></div>
           <RecapPreview />
         </main>
       )}
-      {shortsSelected && <main aria-label="Shorts" className={workspaceClass}><Shorts /></main>}
       {backupSelected && (
         <main aria-label="Backup" className={workspaceClass}>
           <div className="mb-3"><ChapterBatch section="backup" /></div>

@@ -19,6 +19,7 @@ export function WorkflowActivity() {
         const ids = new Set(active.map(operation => operation.id));
         for (const stage of new Set(previous.filter(operation => !ids.has(operation.id))
           .map(operation => operation.stage))) {
+          if (active.some(operation => operation.stage === stage)) continue;
           window.dispatchEvent(new CustomEvent("bliss-batch-complete", { detail: stage }));
         }
         previous = active;

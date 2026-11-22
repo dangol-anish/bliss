@@ -22,6 +22,8 @@ uv run --locked uvicorn main:app --host 127.0.0.1 --port 8000
 
 Open [Bliss](http://127.0.0.1:8000/) in your browser. Paste a series link and optionally enter the first and last chapter positions to download, counting from 1. Blank positions select the first or last available chapter. Images are saved under `data/downloads/` in numbered reading order within each chapter folder.
 
+To download a single YouTube video for local work, run `uv run --locked python youtube_downloader.py "YOUTUBE_URL"`. Add `--top 30` with a channel URL to download its 30 most-viewed videos. Files are saved under `data/youtube/`. FFmpeg must be installed and available on PATH for merging separate video and audio streams.
+
 Use `npm run dev:css` to rebuild CSS as you edit the frontend. The frontend uses shadcn/ui components, Tailwind, and JavaScript for the downloader. Run `npm run build:js` after editing frontend scripts or components. The backend uses FastAPI and Uvicorn.
 
 Install the detector runtime with `uv sync --locked --extra detection`. The PyTorch and Ultralytics versions match the earlier crop experiments. Keep local model weights in `models/` and chapter files, crops, narration, and renders in `data/`. Both directories are ignored by Git.
@@ -66,6 +68,10 @@ Install FFmpeg (including ffprobe), then open **Preview** and select a chapter w
 
 Episode 1 opens with [Bell Notification by ALEXIS_GAMING_CAM](https://pixabay.com/sound-effects/film-special-effects-bell-notification-337658/), under the Pixabay Content License. Save it locally as `data/episode-one-bell.mp3`. When moving Bliss to another computer, copy this file into that checkout's `data` folder.
 
-## Shorts
+## Gemini Handoff
 
-Once narration is saved, open **Shorts**, choose a series and chapter range, and click **Generate Short**. Connect the Bliss Narration extension to AI Studio first. Gemini picks one story from the saved narration and writes it against the selected panel crops. Bliss validates the cut cues and renders a 9:16 preview with Steffan at 1.2×. Review the script and cues in Bliss, then use **Download** to save the MP4.
+Open **Gemini Handoff**, choose a manhwa and inclusive chapter range, set the number of Shorts and chapters per Short, then click **Build Gemini Prompts**. Each Short gets a Plan, Script, and Polish + Format prompt. Use Stage 1 and Stage 2 in the same regular Gemini chat with Structured outputs off. Stage 3 goes in a new chat with the displayed schema saved and set to one Short. Bliss sends text only; it does not attach or send images.
+
+The **Reference transcripts folder** setting defaults to `reference_transcripts/` under the Bliss app folder. Add `.txt` narration examples there; Bliss reads up to three non-empty files in alphabetical order. You can enter another folder path in the UI. The folder path and chapters-per-Short setting are saved in this browser. If no examples can be read, Bliss tells you and still builds the prompts.
+
+For multiple Shorts, run Stage 3 once per Short, paste each one-Short JSON result into the merge boxes, then click **Merge & Check panel cues and structure**. Bliss combines the replies and runs its existing structure, count, timing, and panel checks. Review story accuracy against the saved narration.
