@@ -311,8 +311,8 @@ def _validate_response(response, source, reference_order, character_labels, requ
             raise ValueError(f"Short {short_index}: narration uses character name “{name}”. Replace it with the character’s clear role or relationship instead.")
         words = _word_count(spoken)
         sentences = _sentence_count(spoken)
-        if not 200 <= words <= 210:
-            raise ValueError(f"Short {short_index} has {words} spoken words; target 200–210.")
+        if not 230 <= words <= 240:
+            raise ValueError(f"Short {short_index} has {words} spoken words; target 230–240.")
         if sentences not in range(10, 13):
             raise ValueError(f"Short {short_index} has {sentences} sentences; target 10–12.")
         hook_words = _word_count(_first_sentence(spoken))
@@ -323,7 +323,7 @@ def _validate_response(response, source, reference_order, character_labels, requ
         if not isinstance(stats, dict):
             stats = {}
             short["stats"] = stats
-        estimate = words / 3.5
+        estimate = words / 3.25
         # These are mechanical facts about the narration; Gemini's copied stats
         # are often off by a little, so always replace them with Bliss's counts.
         stats["spoken_words"] = words

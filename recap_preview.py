@@ -236,7 +236,7 @@ def watermark_overlay():
     return overlay
 
 
-def panel_frame(background, layer, move, phase):
+def panel_frame(background, layer, move, phase, *, watermark=True):
     width, height = background.size
     dx, dy = SLIDES.get(move, (0, 0))
     scale = {"in": 1 + 0.045 * phase, "out": 1.05 - 0.05 * phase, "tall": 1 + 0.24 * phase}.get(move, 1)
@@ -249,11 +249,12 @@ def panel_frame(background, layer, move, phase):
     )
     canvas = background.copy()
     canvas.paste(shifted, (0, 0), shifted)
-    apply_watermark(canvas)
+    if watermark:
+        apply_watermark(canvas)
     return canvas
 
 
-def contained_pan(crop, backdrop, aperture, move, phase):
+def contained_pan(crop, backdrop, aperture, move, phase, *, watermark=True):
     left, top, width, height = aperture
     dx, dy = SLIDES[move]
     # A small overscan gives the pan room to move while the panel edges stay put.
@@ -267,7 +268,8 @@ def contained_pan(crop, backdrop, aperture, move, phase):
                         Image.Resampling.BILINEAR) as foreground:
         frame = backdrop.copy()
         frame.paste(foreground, (left, top))
-    apply_watermark(frame)
+    if watermark:
+        apply_watermark(frame)
     return frame
 
 

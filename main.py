@@ -13,6 +13,8 @@ from chapter_operations import ChapterOperations
 from desktop import choose_backup_folder, open_folder
 import narration
 import gemini_handoff
+import enzo_audio
+import short_video
 import workflow_activity
 from studio_bridge import local_request
 
@@ -543,5 +545,7 @@ def run_backup(entries, request):
 
 install_narration(app, DOWNLOADS, chapter_operations)
 gemini_handoff.install(app, DOWNLOADS)
+app.include_router(enzo_audio.router)
+short_video.install(app, DOWNLOADS)
 install_preview(app, DOWNLOADS, lock=chapter_operations)
 app.mount("/", StaticFiles(directory=ROOT / "frontend", html=True))

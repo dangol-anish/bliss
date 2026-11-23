@@ -8,6 +8,8 @@ import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Narration } from "./narration.jsx";
 import { GeminiHandoff } from "./gemini-handoff.jsx";
+import { EnzoAudio } from "./enzo-audio.jsx";
+import { ShortVideo } from "./short-video.jsx";
 import { RecapPreview } from "./recap-preview.jsx";
 import { Panels } from "./panels.jsx";
 import { SplitStrip } from "./split-strip.jsx";
@@ -23,7 +25,7 @@ function subscribeToStep(callback) {
 
 function currentStep() {
   const hash = window.location.hash;
-  return ["#stitch", "#panels", "#split-strip", "#narration", "#gemini-handoff", "#preview", "#backup"].includes(hash) ? hash : "#downloader";
+  return ["#stitch", "#panels", "#split-strip", "#narration", "#gemini-handoff", "#enzo-audio", "#short-video", "#preview", "#backup"].includes(hash) ? hash : "#downloader";
 }
 
 function DownloadRows() {
@@ -75,6 +77,8 @@ function DownloaderLayout() {
     "#split-strip": "Split Strip",
     "#narration": "Narration",
     "#gemini-handoff": "Gemini Handoff",
+    "#enzo-audio": "Enzo Audio",
+    "#short-video": "Short Video",
     "#preview": "Preview",
     "#backup": "Backup",
   }[step];
@@ -88,6 +92,8 @@ function DownloaderLayout() {
   const previewSelected = step === "#preview";
   const narrationSelected = step === "#narration";
   const geminiHandoffSelected = step === "#gemini-handoff";
+  const enzoAudioSelected = step === "#enzo-audio";
+  const shortVideoSelected = step === "#short-video";
   const backupSelected = step === "#backup";
   const splitSelected = step === "#split-strip";
 
@@ -113,6 +119,12 @@ function DownloaderLayout() {
           </Button>
           <Button asChild variant={geminiHandoffSelected ? "secondary" : "ghost"} className="w-full justify-start">
             <a href="#gemini-handoff" aria-current={geminiHandoffSelected ? "page" : undefined}>Gemini Handoff</a>
+          </Button>
+          <Button asChild variant={enzoAudioSelected ? "secondary" : "ghost"} className="w-full justify-start">
+            <a href="#enzo-audio" aria-current={enzoAudioSelected ? "page" : undefined}>Enzo Audio</a>
+          </Button>
+          <Button asChild variant={shortVideoSelected ? "secondary" : "ghost"} className="w-full justify-start">
+            <a href="#short-video" aria-current={shortVideoSelected ? "page" : undefined}>Short Video</a>
           </Button>
           <Button asChild variant={previewSelected ? "secondary" : "ghost"} className="w-full justify-start">
             <a href="#preview" aria-current={previewSelected ? "page" : undefined}>Preview</a>
@@ -154,6 +166,16 @@ function DownloaderLayout() {
       {geminiHandoffSelected && (
         <main aria-label="Gemini Handoff" className={workspaceClass}>
           <GeminiHandoff />
+        </main>
+      )}
+      {enzoAudioSelected && (
+        <main aria-label="Enzo Audio" className={workspaceClass}>
+          <EnzoAudio />
+        </main>
+      )}
+      {shortVideoSelected && (
+        <main aria-label="Short Video" className={workspaceClass}>
+          <ShortVideo />
         </main>
       )}
       {previewSelected && (

@@ -60,7 +60,7 @@
               },
               "estimated_seconds": {
                 "type": "number",
-                "description": "spoken_words divided by 3.5, rounded to one decimal place."
+                "description": "Estimated original-speed Enzo narration seconds: spoken_words divided by 3.25, rounded to one decimal place."
               },
               "sentences": { "type": "integer" },
               "ending_type": {

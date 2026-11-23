@@ -1,5 +1,6 @@
 'use strict';
 const BASE='http://127.0.0.1:8000/api/bliss-studio';
+const AUDIO_BASE='http://127.0.0.1:8000/api/enzo-audio';
 let looping=false;
 let loopAgain=false;
 let lastRenderWake=0;
@@ -10,6 +11,12 @@ async function api(path,body,token){
   const response=await fetch(BASE+path,{method:'POST',headers:{'Content-Type':'application/json','X-Narration-Extension':chrome.runtime.id,...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body||{}),signal:AbortSignal.timeout(12000)});
   const value=await response.json();
   if(!response.ok)throw Error(typeof value.detail==='string'?value.detail:'Local browser connection failed. Check the app and pair again.');
+  return value;
+}
+async function audioApi(path,body,token){
+  const response=await fetch(AUDIO_BASE+path,{method:'POST',headers:{'Content-Type':'application/json','X-Enzo-Audio-Extension':chrome.runtime.id,...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body||{}),signal:AbortSignal.timeout(12000)});
+  const value=await response.json();
+  if(!response.ok)throw Error(typeof value.detail==='string'?value.detail:'Enzo Audio local connection failed. Check Bliss and pair again.');
   return value;
 }
 async function chosenTab(action){
@@ -100,6 +107,52 @@ async function execute(command){
   }
   return value;
 }
+async function chosenAudioTab(){
+  const {audioTabId,audioAccountPath,tabId}=await chrome.storage.local.get(['audioTabId','audioAccountPath','tabId']);
+  if(!Number.isInteger(audioTabId))throw Error('Open a separate Google AI Studio speech tab and connect it from the extension popup.');
+  if(audioTabId===tabId)throw Error('Enzo Audio must use its own AI Studio tab, separate from Narration.');
+  let tab;
+  try{tab=await chrome.tabs.get(audioTabId);}catch(error){if(/No tab with id/i.test(error.message))throw Error('The paired Enzo Audio tab was closed. Open a fresh speech tab and pair it again.');throw error;}
+  if(!tab.url?.startsWith('https://aistudio.google.com/'))throw Error('The paired Enzo Audio tab is not on Google AI Studio.');
+  if(audioAccountPath&&accountPathFor(tab.url)!==audioAccountPath)throw Error('The paired Enzo Audio tab changed Google accounts. Pair it again from the intended account.');
+  return tab;
+}
+async function audioReady(tabId,previousDocument,expiresAt=Date.now()+30000){
+  for(let i=0;i<60&&Date.now()<expiresAt;i++){
+    try{const value=await chrome.tabs.sendMessage(tabId,{type:'enzo-audio-command',action:'ping'});if(value?.ready&&value.documentId!==previousDocument)return value;}catch(_){}
+    await delay(500);
+  }
+  throw Error('The Enzo Audio tab is not ready. Check Google AI Studio and Resume.');
+}
+async function executeAudio(command){
+  if(!['hello','prepare','submit','capture'].includes(command.action))throw Error('Unknown Enzo Audio action.');
+  let tab=await chosenAudioTab();
+  const {audioToken}=await chrome.storage.local.get('audioToken');
+  const progress=step=>audioApi('/progress',{id:command.id,step},audioToken);
+  if(command.action==='hello'){const value=await audioReady(tab.id,undefined,command.expiresAt);return {url:tab.url,protocol:value.protocol};}
+  if(command.action==='prepare'){
+    const target=`https://aistudio.google.com${accountPathFor(tab.url)}/generate-speech?model=gemini-3.8-flash-tts&bliss_run=${command.id}`;
+    if(tab.url!==target){
+      await progress('opening_speech_playground');
+      let previousDocument;
+      try{previousDocument=(await chrome.tabs.sendMessage(tab.id,{type:'enzo-audio-command',action:'ping'}))?.documentId;}catch(_){}
+      await chrome.tabs.update(tab.id,{url:target});
+      for(let i=0;i<70&&Date.now()<command.expiresAt;i++){
+        await delay(300);tab=await chrome.tabs.get(tab.id);
+        try{if(tab.status==='complete'&&new URL(tab.url).pathname.endsWith('/generate-speech'))break;}catch(_){}
+      }
+      await audioReady(tab.id,previousDocument,command.expiresAt);
+    }else await audioReady(tab.id,undefined,command.expiresAt);
+  }else await audioReady(tab.id,undefined,command.expiresAt);
+  if(Date.now()>command.expiresAt)throw Error('This Enzo Audio browser action expired. Nothing was submitted.');
+  const heartbeat=setInterval(()=>audioApi('/heartbeat',{},audioToken).catch(()=>{}),5000);
+  try{
+    if(command.action==='submit')await audioApi('/permit',{id:command.id},audioToken);
+    const value=await chrome.tabs.sendMessage(tab.id,{type:'enzo-audio-command',action:command.action,payload:command.payload,expiresAt:command.expiresAt,commandId:command.id});
+    if(value?.error)throw Error(value.error);
+    return value;
+  }finally{clearInterval(heartbeat);}
+}
 async function loop(){
   if(looping){loopAgain=true;return;}looping=true;
   try{
@@ -122,8 +175,32 @@ async function loop(){
     }
   }finally{looping=false;if(loopAgain){loopAgain=false;queueMicrotask(()=>loop());}}
 }
+let audioLooping=false;
+async function loopAudio(){
+  if(audioLooping)return;audioLooping=true;
+  try{
+    while(true){
+      const {audioToken}=await chrome.storage.local.get('audioToken');if(!audioToken)break;
+      try{
+        const {command}=await audioApi('/poll',{},audioToken);
+        if(command){let value;const heartbeat=setInterval(()=>audioApi('/heartbeat',{},audioToken).catch(()=>{}),5000);
+          try{value=await executeAudio(command);}catch(error){value={error:error.message};}finally{clearInterval(heartbeat);}
+          let saved=false;for(let i=0;i<3&&!saved;i++){try{await audioApi('/result',{id:command.id,value},audioToken);saved=true;}catch(_){await delay(500);}}
+          if(!saved)throw Error('Bliss did not acknowledge the Enzo Audio action. Inspect the speech tab before retrying.');
+        }
+      }catch(error){await chrome.storage.local.set({audioConnectionNote:error.message});break;}
+      await delay(1500);
+    }
+  }finally{audioLooping=false;}
+}
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(sender.id!==chrome.runtime.id)return;
+  if(message.type==='enzo-audio-progress'&&sender.tab){
+    chrome.storage.local.get(['audioToken','audioTabId']).then(async value=>{
+      if(value.audioTabId!==sender.tab.id)throw Error('This tab is not paired for Enzo Audio.');
+      return audioApi('/progress',{id:message.id,step:message.step},value.audioToken);
+    }).then(reply,error=>reply({error:error.message}));return true;
+  }
   if(message.type==='progress'&&sender.tab&&sender.url?.startsWith('https://aistudio.google.com/')){
     chrome.storage.local.get(['token','tabId']).then(async value=>{
       if(value.tabId!==sender.tab.id)throw Error('This tab is not paired.');
@@ -146,9 +223,26 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
       loop();return {ok:true,tabId:tab.id,tabTitle:tab.title||tab.url,accountPath};
     })().then(reply,error=>reply({error:error.message}));return true;
   }
-  if(message.type==='wake'){loop();reply({ok:true});}
+  if(message.type==='pair-enzo-audio'){
+    (async()=>{
+      const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
+      if(!tab?.url?.startsWith('https://aistudio.google.com/'))throw Error('Open Google AI Studio speech generation in this tab, then connect it.');
+      const {tabId}=await chrome.storage.local.get('tabId');
+      if(tab.id===tabId)throw Error('Use a different AI Studio tab from Narration so the two workflows stay separate.');
+      const value=await audioApi('/pair',{code:message.code});
+      const accountPath=accountPathFor(tab.url);
+      await chrome.storage.local.set({audioToken:value.token,audioTabId:tab.id,audioAccountPath:accountPath,audioPairedTabTitle:tab.title||tab.url,audioConnectionNote:`Paired to separate Enzo Audio tab: ${tab.title||tab.url}`});
+      loopAudio();return {ok:true,tabId:tab.id,tabTitle:tab.title||tab.url,accountPath};
+    })().then(reply,error=>reply({error:error.message}));return true;
+  }
+  if(message.type==='disconnect-enzo-audio'){
+    (async()=>{await audioApi('/disconnect');await chrome.storage.local.remove(['audioToken','audioTabId','audioAccountPath','audioPairedTabTitle']);return {ok:true};})().then(reply,error=>reply({error:error.message}));return true;
+  }
+  if(message.type==='wake'){loop();loopAudio();reply({ok:true});}
 });
 chrome.alarms.create('narration-connection',{periodInMinutes:.5});
-chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==='narration-connection')loop();});
+chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==='narration-connection'){loop();loopAudio();}});
 chrome.runtime.onStartup.addListener(()=>loop());
 loop();
+chrome.runtime.onStartup.addListener(()=>loopAudio());
+loopAudio();

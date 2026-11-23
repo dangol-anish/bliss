@@ -62,6 +62,7 @@ function initialDraft() {
       replies: Array.isArray(saved.replies) && saved.replies.every(item => typeof item === "string")
         ? saved.replies : [],
       mergedJson: typeof saved.mergedJson === "string" ? saved.mergedJson : "",
+      validatedJson: typeof saved.validatedJson === "string" ? saved.validatedJson : "",
       repairPrompt: typeof saved.repairPrompt === "string" ? saved.repairPrompt : "",
       repairShort: typeof saved.repairShort === "string" ? saved.repairShort : "",
     };
@@ -82,6 +83,7 @@ export function GeminiHandoff() {
   const [handoff, setHandoff] = useState(() => draft?.handoff || null);
   const [replies, setReplies] = useState(() => draft?.replies || []);
   const [mergedJson, setMergedJson] = useState(() => draft?.mergedJson || "");
+  const [validatedJson, setValidatedJson] = useState(() => draft?.validatedJson || "");
   const [repairPrompt, setRepairPrompt] = useState(() => draft?.repairPrompt || "");
   const [repairShort, setRepairShort] = useState(() => draft?.repairShort || "");
   const [result, setResult] = useState(null);
@@ -100,13 +102,17 @@ export function GeminiHandoff() {
     try {
       localStorage.setItem(draftKey, JSON.stringify({
         series, chapter, endChapter, shortCount, chaptersPerShort, transcriptFolder,
-        handoff, replies, mergedJson, repairPrompt, repairShort,
+        handoff, replies, mergedJson, validatedJson, repairPrompt, repairShort,
       }));
     } catch {
       // Keep the current in-memory session usable if this browser's storage is full.
     }
   }, [series, chapter, endChapter, shortCount, chaptersPerShort, transcriptFolder, handoff, replies,
-    mergedJson, repairPrompt, repairShort]);
+    mergedJson, validatedJson, repairPrompt, repairShort]);
+
+  useEffect(() => {
+    window.dispatchEvent(new Event("bliss:gemini-handoff-updated"));
+  }, [validatedJson]);
 
   const chapters = catalog.find(item => item.name === series)?.chapters ?? [];
   const startIndex = chapters.indexOf(chapter);
@@ -125,6 +131,7 @@ export function GeminiHandoff() {
     setHandoff(null);
     setReplies([]);
     setMergedJson("");
+    setValidatedJson("");
     setRepairPrompt("");
     setRepairShort("");
     setResult(null);
@@ -156,6 +163,7 @@ export function GeminiHandoff() {
     setBusy(true);
     setError("");
     setMergedJson("");
+    setValidatedJson("");
     setResult(null);
     setRepairPrompt("");
     setRepairShort("");
@@ -234,6 +242,7 @@ export function GeminiHandoff() {
         response,
       });
       setMergedJson(value.normalized_response || response);
+      setValidatedJson(value.normalized_response || response);
       setResult(value);
       toast.success("Merged Shorts pass the structure and panel checks");
     } catch (err) {
@@ -384,6 +393,7 @@ export function GeminiHandoff() {
               onChange={event => {
                 setReplies(current => current.map((item, itemIndex) => itemIndex === index ? event.target.value : item));
                 setMergedJson("");
+                setValidatedJson("");
                 setResult(null);
                 setRepairPrompt("");
                 setRepairShort("");
