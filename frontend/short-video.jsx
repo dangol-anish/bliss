@@ -30,7 +30,7 @@ function readShorts() {
   }
 }
 
-export function ShortVideo() {
+export function ShortVideo({ active }) {
   const [shorts, setShorts] = useState(readShorts);
   const [audioFiles, setAudioFiles] = useState([]);
   const [videos, setVideos] = useState([]);
@@ -53,12 +53,18 @@ export function ShortVideo() {
     const update = () => setShorts(readShorts());
     window.addEventListener("bliss:gemini-handoff-updated", update);
     window.addEventListener("storage", update);
-    refresh();
     return () => {
       window.removeEventListener("bliss:gemini-handoff-updated", update);
       window.removeEventListener("storage", update);
     };
   }, []);
+
+  useEffect(() => {
+    if (active) {
+      setShorts(readShorts());
+      refresh();
+    }
+  }, [active]);
 
   const matches = useMemo(() => audioFiles.flatMap(audio => {
     const short = shorts.find(item => item.series === audio.series && item.title === audio.title);

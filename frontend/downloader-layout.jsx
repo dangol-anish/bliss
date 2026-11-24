@@ -190,7 +190,7 @@ function DownloaderLayout() {
             <EnzoAudio />
           </section>
           <section hidden={shortsTab !== "short-video"} aria-label="Short Video">
-            <ShortVideo />
+            <ShortVideo active={shortsTab === "short-video"} />
           </section>
         </main>
       )}

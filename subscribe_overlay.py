@@ -23,11 +23,14 @@ def apply_subscribe_overlay(video: Path, *, start_seconds: float, size: tuple[in
         raise ValueError("The rendered video is missing before the subscribe animation pass.")
 
     width, height = size
+    crop = ""
     if vertical:
-        overlay_width = round(width * 1.2)
-        overlay_height = -1
+        # The visible animation occupies the bottom center of its green canvas.
+        crop = "crop=768:336:600:744,"
+        overlay_width = -2
+        overlay_height = round(height * 0.14)
         overlay_x = f"({width}-overlay_w)/2"
-        overlay_y = str(round(height * 0.07))
+        overlay_y = f"{round(height * 0.625)}-overlay_h/2"
     else:
         overlay_width, overlay_height = width, height
         overlay_x = "0"
@@ -37,7 +40,7 @@ def apply_subscribe_overlay(video: Path, *, start_seconds: float, size: tuple[in
     video_filter = (
         f"[1:v]trim=duration={ANIMATION_SECONDS},setpts=PTS-STARTPTS+{start}/TB,"
         f"chromakey=0x01b140:0.06:0.02,format=rgba,"
-        f"scale={overlay_width}:{overlay_height}:flags=lanczos[brand];"
+        f"{crop}scale={overlay_width}:{overlay_height}:flags=lanczos[brand];"
         f"[0:v][brand]overlay=x={overlay_x}:y={overlay_y}:eof_action=pass[v]"
     )
     audio_filter = (
