@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "./ui/button";
 import { Label } from "./ui/label";
 import { NativeSelect } from "./ui/native-select";
@@ -8,9 +8,10 @@ import { toast } from "./notifications.js";
 const draftKey = "bliss.geminiHandoff.draft.v2";
 const speechPlayground = "https://aistudio.google.com/generate-speech?model=gemini-3.8-flash-tts";
 
-async function request(path, body) {
-  const response = await fetch(path, body === undefined ? { cache: "no-store" } : {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+async function request(path, body, method) {
+  const response = await fetch(path, body === undefined && !method ? { cache: "no-store" } : {
+    method: method || "POST", headers: { "Content-Type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const value = await response.json();
   if (!response.ok) throw new Error(typeof value.detail === "string" ? value.detail : "Enzo Audio request failed.");
@@ -44,6 +45,8 @@ export function EnzoAudio() {
   const [pairCode, setPairCode] = useState("");
   const [files, setFiles] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [canceling, setCanceling] = useState(false);
+  const cancelIntent = useRef(false);
 
   useEffect(() => {
     const update = () => { setSource(readValidatedShorts()); setShortIndex(0); };
@@ -105,6 +108,7 @@ export function EnzoAudio() {
 
   async function generate() {
     if (!source || !selected?.narration || busy) return;
+    cancelIntent.current = false;
     setBusy(true);
     try {
       const value = await request("/api/enzo-audio/generate", {
@@ -113,28 +117,61 @@ export function EnzoAudio() {
       await refresh();
       toast.success("Enzo voiceover is ready", { description: `${value.duration_seconds}s WAV` });
     } catch (error) {
-      toast.error("Enzo voiceover could not be generated", { description: error.message });
+      if (!cancelIntent.current) toast.error("Enzo voiceover could not be generated", { description: error.message });
     } finally {
+      cancelIntent.current = false;
       setBusy(false);
+      setCanceling(false);
+    }
+  }
+
+  async function cancelGenerate() {
+    cancelIntent.current = true;
+    setCanceling(true);
+    try {
+      const result = await request("/api/enzo-audio/cancel", {});
+      if (result.cancelled) toast.success("Stopping Enzo Audio…");
+      else {
+        cancelIntent.current = false;
+        toast.error("No Enzo Audio generation is running.");
+      }
+    } catch (error) {
+      cancelIntent.current = false;
+      toast.error("Could not stop Enzo Audio", { description: error.message });
+      setCanceling(false);
+    }
+  }
+
+  async function removeFile(file) {
+    if (!window.confirm(`Delete “${file.title}” permanently?`)) return;
+    try {
+      await request(`/api/enzo-audio/file/${file.id}`, undefined, "DELETE");
+      await refresh();
+      toast.success("Saved voiceover deleted");
+    } catch (error) {
+      toast.error("Could not delete voiceover", { description: error.message });
+    }
+  }
+
+  async function clearFiles() {
+    if (!window.confirm(`Permanently delete all ${files.length} saved Enzo WAV${files.length === 1 ? "" : "s"}? This cannot be undone.`)) return;
+    try {
+      const result = await request("/api/enzo-audio/files", undefined, "DELETE");
+      await refresh();
+      toast.success(`${result.deleted} saved voiceover${result.deleted === 1 ? "" : "s"} deleted`);
+    } catch (error) {
+      toast.error("Could not clear saved voiceovers", { description: error.message });
     }
   }
 
   return (
-    <section className="grid max-w-4xl gap-4">
-      <header className="grid gap-1">
-        <h1 className="text-lg font-semibold">Enzo Audio</h1>
-        <p className="text-sm text-muted-foreground">Generate a WAV voiceover from a validated Gemini Short using Google AI Studio. This workflow has its own browser tab and queue, separate from Narration.</p>
-      </header>
-
-      <section className="grid gap-3 rounded-lg border border-white/10 p-3">
+    <section className="grid max-w-4xl gap-3">
+      <section className="grid gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-medium">Google AI Studio connection</h2>
-            <p role="status" className="text-sm text-muted-foreground">
-              {status.connected ? "Connected to the separate Enzo Audio tab." : status.paired ? "Paired; waiting for the Enzo Audio tab." : "Not connected."}
-              {status.running && ` ${status.message || "Generating audio…"}`}
-            </p>
-          </div>
+          <p role="status" className="text-sm text-muted-foreground">
+            {status.connected ? "Connected" : status.paired ? "Waiting for AI Studio" : "Not connected"}
+            {status.running && ` · ${status.message || "Generating audio…"}`}
+          </p>
           {status.paired && <Button variant="outline" size="sm" disabled={status.running} onClick={disconnect}>Disconnect Enzo Audio</Button>}
         </div>
         <div className="flex flex-wrap gap-2">
@@ -143,19 +180,16 @@ export function EnzoAudio() {
         </div>
         {pairCode && <div className="flex flex-wrap items-end gap-2">
           <div className="grid min-w-48 flex-1 gap-2">
-            <Label htmlFor="enzo-audio-pairing-code">One-time Enzo Audio pairing code</Label>
+            <Label htmlFor="enzo-audio-pairing-code">Pairing code</Label>
             <input id="enzo-audio-pairing-code" className={fieldControlClass} readOnly value={pairCode} />
           </div>
           <Button variant="outline" onClick={copyCode}>Copy code</Button>
         </div>}
-        <p className="text-xs text-muted-foreground">Open the speech playground in a separate AI Studio tab, then use the Bliss Narration extension popup’s <span className="font-medium">Enzo Audio</span> section to connect this tab with the code. Do not pair the Narration tab here.</p>
       </section>
 
-      <section className="grid gap-3 rounded-lg border border-white/10 p-3">
-        <h2 className="text-sm font-medium">Generate from a validated Short</h2>
-        {!source && <p className="text-sm text-muted-foreground">First finish Gemini Handoff and click <span className="font-medium">Merge &amp; Check</span>. Only narration that passes validation appears here.</p>}
+      <section className="grid gap-2">
+        {!source && <p className="text-sm text-muted-foreground">No validated Short available.</p>}
         {source && <>
-          <p className="text-sm text-muted-foreground">Series: {source.series}. Only the selected Short’s narration text is sent to Google AI Studio. No panel images or metadata are sent.</p>
           <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
             <div className="grid gap-2">
               <Label htmlFor="enzo-audio-short">Short</Label>
@@ -164,24 +198,31 @@ export function EnzoAudio() {
                 {source.shorts.map(short => <option key={short.index} value={short.index}>Short {short.index + 1} · {short.title}</option>)}
               </NativeSelect>
             </div>
-            <Button className="w-fit" disabled={!status.connected || busy || !selected?.narration} onClick={generate}>
-              {busy ? "Generating Enzo audio…" : "Generate Enzo Audio"}
-            </Button>
+            <div className="flex gap-2">
+              {status.running && <Button type="button" variant="outline" className="w-fit"
+                disabled={canceling} onClick={cancelGenerate}>
+                {canceling ? "Stopping…" : "Stop"}
+              </Button>}
+              <Button className="w-fit" disabled={!status.connected || busy || !selected?.narration} onClick={generate}>
+                {busy ? "Generating Enzo audio…" : "Generate Enzo Audio"}
+              </Button>
+            </div>
           </div>
           {status.running && <div role="status" aria-live="polite" className="flex items-center gap-2 rounded-md border border-white/10 px-3 py-2 text-sm text-muted-foreground">
             <span aria-hidden="true" className="h-2 w-2 animate-pulse rounded-full bg-current" />
             <span>{status.message || "Starting Enzo audio generation…"}</span>
           </div>}
-          {selected && <textarea aria-label="Narration text sent for Enzo Audio" className="min-h-36 w-full rounded-md border border-white/15 bg-transparent p-3 text-sm leading-relaxed" readOnly value={selected.narration} />}
-          {!status.connected && <p className="text-xs text-muted-foreground">Connect a separate AI Studio speech tab before generating.</p>}
         </>}
       </section>
 
-      {files.length > 0 && <section className="grid gap-3 border-t border-white/10 pt-4">
-        <h2 className="text-sm font-medium">Generated Enzo voiceovers</h2>
-        {files.map(file => <div key={file.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 p-3 text-sm">
-          <div className="min-w-0"><p className="font-medium">{file.series} · {file.title}</p><p className="text-muted-foreground">Enzo · {file.duration_seconds}s · WAV</p></div>
+      {files.length > 0 && <section className="grid gap-2 border-t border-white/10 pt-3">
+        <div className="flex justify-end">
+          <Button variant="outline" size="sm" onClick={clearFiles}>Clear saved WAVs</Button>
+        </div>
+        {files.map(file => <div key={file.id} className="flex flex-wrap items-center justify-between gap-3 text-sm">
+          <div className="min-w-0"><p className="font-medium">{file.series} · {file.title}</p><p className="text-muted-foreground">{file.duration_seconds}s · WAV</p></div>
           <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={() => removeFile(file)}>Remove</Button>
             <Button variant="outline" size="sm" asChild><a href={`/api/enzo-audio/file/${file.id}`}>Download WAV</a></Button>
             <audio aria-label={`${file.title} Enzo voiceover`} controls preload="none" src={`/api/enzo-audio/file/${file.id}`} />
           </div>

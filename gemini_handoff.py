@@ -34,8 +34,9 @@ GENERIC_ROLE_WORDS = {
 class SourceRequest(BaseModel):
     series: str = Field(min_length=1, max_length=300)
     chapters: list[str] = Field(min_length=1, max_length=MAX_CHAPTERS)
-    short_count: int = Field(ge=1, le=3)
-    chapters_per_short: int = Field(default=3, ge=1, le=MAX_CHAPTERS)
+    # Kept for older clients; Gemini Handoff now always uses the full range for one Short.
+    short_count: int = Field(default=1, ge=1, le=3)
+    chapters_per_short: int = Field(default=MAX_CHAPTERS, ge=1, le=MAX_CHAPTERS)
     transcript_folder: str = Field(default="reference_transcripts/", max_length=2048)
 
 
@@ -176,17 +177,6 @@ def _artifact(source, short_number, transcripts):
     )
     return {"plan": plan, "script": script, "polish": polish,
             "chapters": [chapter["chapter"] for chapter in source["chapters"]]}
-
-
-def _chapter_groups(chapters, chapters_per_short, short_count):
-    groups = [chapters[index:index + chapters_per_short]
-              for index in range(0, len(chapters), chapters_per_short)]
-    if len(groups) < short_count:
-        raise ValueError(
-            f"This range makes {len(groups)} chapter group(s) at {chapters_per_short} chapter(s) per Short, "
-            f"but {short_count} Short(s) were requested. Choose a wider range or fewer chapters per Short."
-        )
-    return groups[:short_count]
 
 
 def _strict_json(text):
@@ -354,21 +344,25 @@ def install(app, downloads):
         try:
             if len(set(body.chapters)) != len(body.chapters):
                 raise ValueError("Choose each chapter only once.")
-            groups = _chapter_groups(body.chapters, body.chapters_per_short, body.short_count)
+            groups = [body.chapters]
             transcripts, transcript_notice = _read_transcripts(body.transcript_folder)
             shorts = []
             for short_number, group in enumerate(groups, 1):
-                short_request = body.model_copy(update={"chapters": group, "short_count": 1})
+                short_request = body.model_copy(update={
+                    "chapters": group,
+                    "short_count": 1,
+                    "chapters_per_short": len(group),
+                })
                 source, _, _, _ = _source(downloads, short_request)
                 shorts.append(_artifact(source, short_number, transcripts))
             schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
             schema["properties"]["shorts"]["minItems"] = 1
             schema["properties"]["shorts"]["maxItems"] = 1
-            included_chapters = [chapter for group in groups for chapter in group]
+            included_chapters = body.chapters
             return {"shorts": shorts, "series": body.series,
-                    "chapters": included_chapters, "short_count": body.short_count,
-                    "chapters_per_short": body.chapters_per_short,
-                    "unused_chapters": body.chapters[len(included_chapters):],
+                    "chapters": included_chapters, "short_count": 1,
+                    "chapters_per_short": len(included_chapters),
+                    "unused_chapters": [],
                     "transcript_notice": transcript_notice,
                     "structured_output_schema": schema,
                     "schema_filename": SCHEMA.name}
@@ -380,7 +374,7 @@ def install(app, downloads):
         studio_bridge.local_request(request)
         try:
             source, _, order, character_labels = _source(downloads, body)
-            return _validate_response(body.response, source, order, character_labels, body.short_count)
+            return _validate_response(body.response, source, order, character_labels, 1)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 

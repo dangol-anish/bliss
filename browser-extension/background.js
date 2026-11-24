@@ -145,7 +145,16 @@ async function executeAudio(command){
     }else await audioReady(tab.id,undefined,command.expiresAt);
   }else await audioReady(tab.id,undefined,command.expiresAt);
   if(Date.now()>command.expiresAt)throw Error('This Enzo Audio browser action expired. Nothing was submitted.');
-  const heartbeat=setInterval(()=>audioApi('/heartbeat',{},audioToken).catch(()=>{}),5000);
+  let cancelSent=false;
+  const heartbeat=setInterval(async()=>{
+    try{
+      const state=await audioApi('/heartbeat',{},audioToken);
+      if(!cancelSent&&state.cancelled&&state.command_id===command.id){
+        cancelSent=true;
+        try{await chrome.tabs.sendMessage(tab.id,{type:'enzo-audio-command',action:'cancel',commandId:command.id});}catch(_){}
+      }
+    }catch(_){}
+  },1000);
   try{
     if(command.action==='submit')await audioApi('/permit',{id:command.id},audioToken);
     const value=await chrome.tabs.sendMessage(tab.id,{type:'enzo-audio-command',action:command.action,payload:command.payload,expiresAt:command.expiresAt,commandId:command.id});

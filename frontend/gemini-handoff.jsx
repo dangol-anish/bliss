@@ -3,13 +3,11 @@ import baseSchema from "../prompts/gemini_short_handoff.schema.json";
 import { ChapterSelect } from "./stitch.jsx";
 import { Button } from "./ui/button";
 import { Label } from "./ui/label";
-import { NativeSelect } from "./ui/native-select";
-import { fieldControlClass } from "./ui/input";
 import { toast } from "./notifications.js";
 
 const areaStyle = "min-h-48 w-full rounded-md border border-white/15 bg-transparent p-3 text-sm leading-relaxed";
-const settingsKey = "bliss.geminiHandoff.settings.v2";
 const draftKey = "bliss.geminiHandoff.draft.v2";
+const transcriptFolder = "reference_transcripts/";
 const stages = [
   ["plan", "Stage 1 — Plan"],
   ["script", "Stage 2 — Script"],
@@ -31,40 +29,26 @@ async function request(path, body) {
   return result;
 }
 
-function safeName(value) {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "manhwa";
-}
-
-function initialSettings() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(settingsKey) || "{}");
-    return {
-      chaptersPerShort: String(saved.chaptersPerShort || 3),
-      transcriptFolder: typeof saved.transcriptFolder === "string" ? saved.transcriptFolder : "reference_transcripts/",
-    };
-  } catch {
-    return { chaptersPerShort: "3", transcriptFolder: "reference_transcripts/" };
-  }
-}
-
 function initialDraft() {
   try {
     const saved = JSON.parse(localStorage.getItem(draftKey) || "null");
     if (!saved || typeof saved !== "object") return null;
+    const handoff = saved.handoff && Array.isArray(saved.handoff.shorts) && saved.handoff.shorts.length === 1
+      && Array.isArray(saved.handoff.chapters)
+      && (!Array.isArray(saved.handoff.unused_chapters) || saved.handoff.unused_chapters.length === 0)
+      ? saved.handoff : null;
+    const replies = !handoff ? [] : Array.isArray(saved.replies) && saved.replies.length === 1
+      && typeof saved.replies[0] === "string" ? saved.replies : [""];
     return {
       series: typeof saved.series === "string" ? saved.series : "",
       chapter: typeof saved.chapter === "string" ? saved.chapter : "",
       endChapter: typeof saved.endChapter === "string" ? saved.endChapter : "",
-      shortCount: ["1", "2", "3"].includes(String(saved.shortCount)) ? String(saved.shortCount) : "1",
-      chaptersPerShort: typeof saved.chaptersPerShort === "string" ? saved.chaptersPerShort : "",
-      transcriptFolder: typeof saved.transcriptFolder === "string" ? saved.transcriptFolder : "",
-      handoff: saved.handoff && Array.isArray(saved.handoff.shorts) ? saved.handoff : null,
-      replies: Array.isArray(saved.replies) && saved.replies.every(item => typeof item === "string")
-        ? saved.replies : [],
-      mergedJson: typeof saved.mergedJson === "string" ? saved.mergedJson : "",
-      validatedJson: typeof saved.validatedJson === "string" ? saved.validatedJson : "",
-      repairPrompt: typeof saved.repairPrompt === "string" ? saved.repairPrompt : "",
-      repairShort: typeof saved.repairShort === "string" ? saved.repairShort : "",
+      handoff,
+      replies,
+      mergedJson: handoff && typeof saved.mergedJson === "string" ? saved.mergedJson : "",
+      validatedJson: handoff && typeof saved.validatedJson === "string" ? saved.validatedJson : "",
+      repairPrompt: handoff && typeof saved.repairPrompt === "string" ? saved.repairPrompt : "",
+      repairShort: handoff && typeof saved.repairShort === "string" ? saved.repairShort : "",
     };
   } catch {
     return null;
@@ -77,9 +61,6 @@ export function GeminiHandoff() {
   const [series, setSeries] = useState(() => draft?.series || "");
   const [chapter, setChapter] = useState(() => draft?.chapter || "");
   const [endChapter, setEndChapter] = useState(() => draft?.endChapter || "");
-  const [shortCount, setShortCount] = useState(() => draft?.shortCount || "1");
-  const [chaptersPerShort, setChaptersPerShort] = useState(() => draft?.chaptersPerShort || initialSettings().chaptersPerShort);
-  const [transcriptFolder, setTranscriptFolder] = useState(() => draft?.transcriptFolder || initialSettings().transcriptFolder);
   const [handoff, setHandoff] = useState(() => draft?.handoff || null);
   const [replies, setReplies] = useState(() => draft?.replies || []);
   const [mergedJson, setMergedJson] = useState(() => draft?.mergedJson || "");
@@ -95,19 +76,15 @@ export function GeminiHandoff() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(settingsKey, JSON.stringify({ chaptersPerShort, transcriptFolder }));
-  }, [chaptersPerShort, transcriptFolder]);
-
-  useEffect(() => {
     try {
       localStorage.setItem(draftKey, JSON.stringify({
-        series, chapter, endChapter, shortCount, chaptersPerShort, transcriptFolder,
+        series, chapter, endChapter,
         handoff, replies, mergedJson, validatedJson, repairPrompt, repairShort,
       }));
     } catch {
       // Keep the current in-memory session usable if this browser's storage is full.
     }
-  }, [series, chapter, endChapter, shortCount, chaptersPerShort, transcriptFolder, handoff, replies,
+  }, [series, chapter, endChapter, handoff, replies,
     mergedJson, validatedJson, repairPrompt, repairShort]);
 
   useEffect(() => {
@@ -171,14 +148,13 @@ export function GeminiHandoff() {
       const value = await request("/api/gemini-handoff/source", {
         series,
         chapters: orderedChapters,
-        short_count: Number(shortCount),
-        chapters_per_short: Number(chaptersPerShort),
-        transcript_folder: transcriptFolder.trim() || "reference_transcripts/",
+        short_count: 1,
+        chapters_per_short: orderedChapters.length,
+        transcript_folder: transcriptFolder,
       });
       setHandoff(value);
-      setReplies(current => current.length === value.shorts.length
-        ? current : value.shorts.map(() => ""));
-      toast.success("Three-stage Gemini prompts are ready");
+      setReplies(current => current.length === 1 ? current : [""]);
+      toast.success("Three-stage Gemini prompts are ready for one Short");
     } catch (err) {
       setError(err.message);
     } finally {
@@ -195,22 +171,9 @@ export function GeminiHandoff() {
     }
   }
 
-  function downloadText(value, filename, type) {
-    const url = URL.createObjectURL(new Blob([value], { type }));
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = filename;
-    anchor.click();
-    URL.revokeObjectURL(url);
-  }
-
-  function downloadSchema() {
-    downloadText(schema, `${safeName(series)}-gemini-structured-output.schema.json`, "application/json;charset=utf-8");
-  }
-
   async function mergeAndValidate() {
-    if (!handoff || replies.some(reply => !reply.trim())) {
-      toast.error("Add one Stage 3 JSON reply for every Short");
+    if (!handoff || replies.length !== 1 || !replies[0]?.trim()) {
+      toast.error("Paste the Stage 3 JSON reply for this Short");
       return;
     }
     setBusy(true);
@@ -236,9 +199,9 @@ export function GeminiHandoff() {
       const value = await request("/api/gemini-handoff/validate", {
         series,
         chapters: handoff.chapters,
-        short_count: Number(shortCount),
-        chapters_per_short: Number(chaptersPerShort),
-        transcript_folder: transcriptFolder.trim() || "reference_transcripts/",
+        short_count: 1,
+        chapters_per_short: handoff.chapters.length,
+        transcript_folder: transcriptFolder,
         response,
       });
       setMergedJson(value.normalized_response || response);
@@ -273,13 +236,6 @@ export function GeminiHandoff() {
 
   return (
     <section className="grid max-w-4xl gap-4">
-      <header className="grid gap-1">
-        <h1 className="text-lg font-semibold">Gemini Handoff</h1>
-        <p className="text-sm text-muted-foreground">
-          Build three prompts per Short. Gemini receives text only; no panel images are included.
-        </p>
-      </header>
-
       <div className="grid max-w-2xl gap-4">
         <ChapterSelect id="handoff-series" label="Manhwa" options={catalog.map(item => item.name)}
           value={series} placeholder={catalog.length ? "Select manhwa" : "No downloads"}
@@ -296,94 +252,41 @@ export function GeminiHandoff() {
           </div>
         </fieldset>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="grid gap-2">
-            <Label htmlFor="handoff-count">Number of Shorts</Label>
-            <NativeSelect id="handoff-count" value={shortCount} className={`${fieldControlClass} pr-8`}
-              disabled={busy} onChange={event => { setShortCount(event.target.value); clearGenerated(); }}>
-              <option value="1">1 Short</option>
-              <option value="2">2 Shorts</option>
-              <option value="3">3 Shorts</option>
-            </NativeSelect>
-          </div>
-          <div className="grid gap-2">
-            <Label htmlFor="chapters-per-short">Chapters per Short</Label>
-            <input id="chapters-per-short" type="number" min="1" max="50" step="1"
-              className={fieldControlClass} value={chaptersPerShort} disabled={busy}
-              onChange={event => { setChaptersPerShort(event.target.value); clearGenerated(); }} />
-          </div>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" className="w-fit"
+            disabled={!series || orderedChapters.length === 0 || busy}
+            onClick={build}>
+            {busy ? "Working…" : "Build Gemini Prompts"}
+          </Button>
+          <Button type="button" variant="outline" className="w-fit"
+            onClick={() => copyText(schema, "schema")}>
+            Copy schema
+          </Button>
         </div>
-
-        <div className="grid gap-2">
-          <Label htmlFor="reference-transcripts">Reference transcripts folder</Label>
-          <input id="reference-transcripts" type="text" className={fieldControlClass}
-            value={transcriptFolder} disabled={busy}
-            onChange={event => { setTranscriptFolder(event.target.value); clearGenerated(); }} />
-          <p className="text-xs text-muted-foreground">
-            Relative paths use the Bliss app folder. Add .txt examples there; up to three are loaded alphabetically. This setting is saved on this computer.
-          </p>
-        </div>
-
-        <Button type="button" className="w-fit"
-          disabled={!series || orderedChapters.length === 0 || busy || !/^\d+$/.test(chaptersPerShort) || Number(chaptersPerShort) < 1 || Number(chaptersPerShort) > 50}
-          onClick={build}>
-          {busy ? "Working…" : "Build Gemini Prompts"}
-        </Button>
       </div>
 
       {series && <p className="text-xs text-muted-foreground">
-        Both range endpoints are included. Chapters are grouped in order; the first group is Short 1, the next is Short 2, and so on.
+        One Short uses every chapter from the selected range, in order.
       </p>}
       {error && <p role="alert" className="text-sm text-muted-foreground">{error}</p>}
 
       {handoff && <>
-        <div role="status" className="grid gap-1 rounded-lg border border-white/10 p-3 text-sm">
-          <p>{handoff.transcript_notice}</p>
-          {handoff.unused_chapters.length > 0 && <p className="text-muted-foreground">
-            Not used because of the selected Short count: {handoff.unused_chapters.join(", ")}.
-          </p>}
-        </div>
-
-        <div className="grid gap-2 border-t border-white/10 pt-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-medium">Structured output schema for Stage 3</h2>
-            <div className="flex gap-2">
-              <Button variant="outline" size="sm" onClick={() => copyText(schema, "schema")}>Copy schema</Button>
-              <Button variant="outline" size="sm" onClick={downloadSchema}>Download JSON</Button>
-            </div>
-          </div>
-          <p className="text-sm text-muted-foreground">
-            Stage 1 and Stage 2: use a regular Gemini chat with Structured outputs off. Stage 3: start a new chat with this schema saved. It is set to exactly 1 Short because each Stage 3 prompt formats one Short.
-          </p>
-          <textarea aria-label="Gemini Structured outputs JSON schema" className={`${areaStyle} min-h-72 max-h-[60dvh] font-mono text-xs`} readOnly value={schema} />
-        </div>
-
-        {handoff.shorts.map((short, index) => <section key={index} className="grid gap-3 border-t border-white/10 pt-4">
-          <h2 className="text-sm font-semibold">Short {index + 1} · {short.chapters.join(" → ")}</h2>
-          <p className="text-xs text-muted-foreground">
-            Paste Stage 1, then Stage 2 in the same regular Gemini chat. Copy Stage 3 into a new chat with the schema enabled, replace its script placeholder, and send it.
-          </p>
-          {stages.map(([key, label], stageIndex) => {
+        {handoff.shorts.map((short, index) => <section key={index} className="grid gap-2 border-t border-white/10 pt-3">
+          <h2 className="text-sm font-semibold">Short {index + 1}</h2>
+          {stages.map(([key, label]) => {
             const prompt = short[key];
-            const filename = `${safeName(series)}-short-${index + 1}-stage${stageIndex + 1}-${key}.md`;
-            return <div key={key} className="grid gap-2 rounded-lg border border-white/10 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-medium">{label}</h3>
-                <div className="flex gap-2">
-                  <Button variant="outline" size="sm" onClick={() => copyText(prompt, label)}>Copy</Button>
-                  <Button variant="outline" size="sm" onClick={() => downloadText(prompt, filename, "text/markdown;charset=utf-8")}>Download .md</Button>
-                </div>
-              </div>
-              <textarea aria-label={`Short ${index + 1} ${label}`} className={`${areaStyle} max-h-[60dvh] font-mono text-xs`} readOnly value={prompt} />
+            return <div key={key} className="flex items-center justify-between gap-3">
+              <span className="text-sm text-muted-foreground">{label}</span>
+              <Button variant="outline" size="sm" onClick={() => copyText(prompt, label)}>Copy</Button>
             </div>;
           })}
         </section>)}
 
         <section className="grid gap-3 border-t border-white/10 pt-4">
           <div>
-            <h2 className="text-sm font-semibold">Merge Stage 3 replies and validate</h2>
+            <h2 className="text-sm font-semibold">Check Stage 3 reply</h2>
             <p className="text-sm text-muted-foreground">
-              Paste the one-Short JSON from each Stage 3 chat below. Bliss combines them and runs the existing checks.
+              Paste the one-Short JSON from Stage 3 below. Bliss runs the structure and panel checks.
             </p>
           </div>
           {replies.map((reply, index) => <div key={index} className="grid gap-2">
@@ -400,7 +303,7 @@ export function GeminiHandoff() {
                 setError("");
               }} />
           </div>)}
-          <Button variant="outline" className="w-fit" disabled={busy || replies.some(reply => !reply.trim())}
+          <Button variant="outline" className="w-fit" disabled={busy || replies.length !== 1 || !replies[0]?.trim()}
             onClick={mergeAndValidate}>
             {busy ? "Checking…" : "Merge & Check panel cues and structure"}
           </Button>

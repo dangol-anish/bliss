@@ -70,11 +70,11 @@ Episode 1 opens with [Bell Notification by ALEXIS_GAMING_CAM](https://pixabay.co
 
 ## Gemini Handoff
 
-Open **Gemini Handoff**, choose a manhwa and inclusive chapter range, set the number of Shorts and chapters per Short, then click **Build Gemini Prompts**. Each Short gets a Plan, Script, and Polish + Format prompt. Use Stage 1 and Stage 2 in the same regular Gemini chat with Structured outputs off. Stage 3 goes in a new chat with the displayed schema saved and set to one Short. Bliss sends text only; it does not attach or send images.
+Open **Shorts → Gemini Handoff**, choose a manhwa and inclusive chapter range, then click **Build Gemini Prompts**. Bliss creates one Short using every selected chapter and provides a Plan, Script, and Polish + Format prompt. Use Stage 1 and Stage 2 in the same regular Gemini chat with Structured outputs off. Stage 3 goes in a new chat with the displayed schema saved and set to one Short. Bliss sends text only; it does not attach or send images.
 
-The **Reference transcripts folder** setting defaults to `reference_transcripts/` under the Bliss app folder. Add `.txt` narration examples there; Bliss reads up to three non-empty files in alphabetical order. You can enter another folder path in the UI. The folder path and chapters-per-Short setting are saved in this browser. If no examples can be read, Bliss tells you and still builds the prompts.
+Bliss always reads up to three non-empty `.txt` style examples from `reference_transcripts/` under the app folder, in alphabetical order. If none are available, it still builds the prompts without examples.
 
-For multiple Shorts, run Stage 3 once per Short, paste each one-Short JSON result into the merge boxes, then click **Merge & Check panel cues and structure**. Bliss combines the replies and runs its existing structure, count, timing, and panel checks. Review story accuracy against the saved narration.
+Paste the Stage 3 JSON reply into Gemini Handoff and click **Merge & Check panel cues and structure**. Bliss checks its structure, cue timing, and panel references. Review story accuracy against the saved narration.
 
 ### Branded videos
 

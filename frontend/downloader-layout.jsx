@@ -25,7 +25,12 @@ function subscribeToStep(callback) {
 
 function currentStep() {
   const hash = window.location.hash;
-  return ["#stitch", "#panels", "#split-strip", "#narration", "#gemini-handoff", "#enzo-audio", "#short-video", "#preview", "#backup"].includes(hash) ? hash : "#downloader";
+  if (["#gemini-handoff", "#enzo-audio", "#short-video"].includes(hash)) return "#shorts";
+  return ["#stitch", "#panels", "#split-strip", "#narration", "#shorts", "#preview", "#backup"].includes(hash) ? hash : "#downloader";
+}
+
+function currentShortsTab() {
+  return "gemini-handoff";
 }
 
 function DownloadRows() {
@@ -70,15 +75,14 @@ function DownloadRows() {
 
 function DownloaderLayout() {
   const step = useSyncExternalStore(subscribeToStep, currentStep);
+  const [shortsTab, setShortsTab] = useState(currentShortsTab);
   const sectionName = {
     "#downloader": "Downloader",
     "#stitch": "Stitch",
     "#panels": "Panels",
     "#split-strip": "Split Strip",
     "#narration": "Narration",
-    "#gemini-handoff": "Gemini Handoff",
-    "#enzo-audio": "Enzo Audio",
-    "#short-video": "Short Video",
+    "#shorts": "Shorts",
     "#preview": "Preview",
     "#backup": "Backup",
   }[step];
@@ -91,11 +95,13 @@ function DownloaderLayout() {
   const panelsSelected = step === "#panels";
   const previewSelected = step === "#preview";
   const narrationSelected = step === "#narration";
-  const geminiHandoffSelected = step === "#gemini-handoff";
-  const enzoAudioSelected = step === "#enzo-audio";
-  const shortVideoSelected = step === "#short-video";
+  const shortsSelected = step === "#shorts";
   const backupSelected = step === "#backup";
   const splitSelected = step === "#split-strip";
+
+  useEffect(() => {
+    setShortsTab(currentShortsTab());
+  }, [step]);
 
   return (
     <>
@@ -117,14 +123,8 @@ function DownloaderLayout() {
           <Button asChild variant={narrationSelected ? "secondary" : "ghost"} className="w-full justify-start">
             <a href="#narration" aria-current={narrationSelected ? "page" : undefined}>Narration</a>
           </Button>
-          <Button asChild variant={geminiHandoffSelected ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#gemini-handoff" aria-current={geminiHandoffSelected ? "page" : undefined}>Gemini Handoff</a>
-          </Button>
-          <Button asChild variant={enzoAudioSelected ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#enzo-audio" aria-current={enzoAudioSelected ? "page" : undefined}>Enzo Audio</a>
-          </Button>
-          <Button asChild variant={shortVideoSelected ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#short-video" aria-current={shortVideoSelected ? "page" : undefined}>Short Video</a>
+          <Button asChild variant={shortsSelected ? "secondary" : "ghost"} className="w-full justify-start">
+            <a href="#shorts" aria-current={shortsSelected ? "page" : undefined}>Shorts</a>
           </Button>
           <Button asChild variant={previewSelected ? "secondary" : "ghost"} className="w-full justify-start">
             <a href="#preview" aria-current={previewSelected ? "page" : undefined}>Preview</a>
@@ -164,19 +164,34 @@ function DownloaderLayout() {
           <Narration />
         </main>
       )}
-      {geminiHandoffSelected && (
-        <main aria-label="Gemini Handoff" className={workspaceClass}>
-          <GeminiHandoff />
-        </main>
-      )}
-      {enzoAudioSelected && (
-        <main aria-label="Enzo Audio" className={workspaceClass}>
-          <EnzoAudio />
-        </main>
-      )}
-      {shortVideoSelected && (
-        <main aria-label="Short Video" className={workspaceClass}>
-          <ShortVideo />
+      {shortsSelected && (
+        <main aria-label="Shorts" className={workspaceClass}>
+          <div className="mb-4 grid grid-cols-3 gap-2" role="group" aria-label="Shorts workflow">
+            <Button type="button" variant={shortsTab === "gemini-handoff" ? "secondary" : "outline"}
+              className="h-auto min-h-9 whitespace-normal px-2 py-2 text-xs sm:text-sm"
+              aria-pressed={shortsTab === "gemini-handoff"} onClick={() => setShortsTab("gemini-handoff")}>
+              Gemini Handoff
+            </Button>
+            <Button type="button" variant={shortsTab === "enzo-audio" ? "secondary" : "outline"}
+              className="h-auto min-h-9 whitespace-normal px-2 py-2 text-xs sm:text-sm"
+              aria-pressed={shortsTab === "enzo-audio"} onClick={() => setShortsTab("enzo-audio")}>
+              Enzo Audio
+            </Button>
+            <Button type="button" variant={shortsTab === "short-video" ? "secondary" : "outline"}
+              className="h-auto min-h-9 whitespace-normal px-2 py-2 text-xs sm:text-sm"
+              aria-pressed={shortsTab === "short-video"} onClick={() => setShortsTab("short-video")}>
+              Short Video
+            </Button>
+          </div>
+          <section hidden={shortsTab !== "gemini-handoff"} aria-label="Gemini Handoff">
+            <GeminiHandoff />
+          </section>
+          <section hidden={shortsTab !== "enzo-audio"} aria-label="Enzo Audio">
+            <EnzoAudio />
+          </section>
+          <section hidden={shortsTab !== "short-video"} aria-label="Short Video">
+            <ShortVideo />
+          </section>
         </main>
       )}
       {previewSelected && (

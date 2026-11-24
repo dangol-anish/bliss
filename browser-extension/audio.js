@@ -13,6 +13,7 @@
   };
   const documentId=crypto.randomUUID();
   const normalized=text=>(text||'').replace(/\s+/g,' ').trim();
+  let cancelRequested=false;
   function queryOpenShadowTrees(selector){
     const matches=[];
     function visit(root){
@@ -27,7 +28,19 @@
   const nodes=(selector,test)=>queryOpenShadowTrees(selector).filter(e=>visible(e)&&test(label(e),e));
   const buttons='button,[role="button"],[role="option"],[role="radio"],[role="combobox"]';
   function fail(message){throw Error(message);}
-  async function until(fn,timeout=180000){const end=Date.now()+timeout;while(Date.now()<end){const value=fn();if(value)return value;await wait(250);}fail('Google AI Studio speech controls were not ready. Check the Enzo Audio tab.');}
+  async function until(fn,timeout=180000){const end=Date.now()+timeout;while(Date.now()<end){if(cancelRequested)fail('Enzo audio generation was stopped.');const value=fn();if(value)return value;await wait(250);}fail('Google AI Studio speech controls were not ready. Check the Enzo Audio tab.');}
+  function verifyDownloadGuard(timeout=3000){
+    return new Promise((resolve,reject)=>{
+      const id=crypto.randomUUID();
+      const finish=ready=>{clearTimeout(timer);window.removeEventListener('message',receive);ready?resolve(true):reject(Error('The Enzo download guard is not active. Reload Bliss Narration and retry; nothing was submitted.'));};
+      const receive=event=>{
+        if(event.source===window&&event.origin===location.origin&&event.data?.type==='bliss-enzo-shim-status'&&event.data.id===id)finish(event.data.ready===true);
+      };
+      const timer=setTimeout(()=>{window.removeEventListener('message',receive);reject(Error('The Enzo download guard did not respond. Reload Bliss Narration and retry; nothing was submitted.'));},timeout);
+      window.addEventListener('message',receive);
+      window.postMessage({type:'bliss-enzo-shim-probe',id},location.origin);
+    });
+  }
   function clickOption(name){
     const options=nodes('[role="option"],[role="menuitem"],button,[role="button"]',(text)=>text===name||text.startsWith(`${name} `)||text.startsWith(`${name} ·`));
     if(options.length!==1)fail(`Could not identify the “${name}” option in Google AI Studio.`);
@@ -127,10 +140,22 @@
     const value=field.value??field.innerText??field.textContent??'';
     if(value.trim()!==payload.narration.trim())fail('The full narration was not inserted into Google AI Studio. Nothing was submitted.');
     await until(()=>findRun());
+    await verifyDownloadGuard();
     reportProgress('ready_to_submit');
     return {ready:true,voice:'Enzo'};
   }
-  function alerts(){return queryOpenShadowTrees('[role="alert"],[role="alertdialog"],mat-snack-bar-container,.error-message').filter(visible).map(e=>e.innerText).join('\n').slice(0,1000);}
+  function alerts(){
+    const messages=queryOpenShadowTrees('[role="alert"],[role="alertdialog"],mat-snack-bar-container,.error-message,[class*="error"],[class*="Error"]')
+      .filter(visible).map(e=>normalized(e.innerText||e.textContent)).filter(Boolean);
+    const errorPattern=/Http response at [^\n]*?level[^\n]*?http status code:\s*\d{3}|HTTP status code:\s*[45]\d\d/i;
+    const visiblePageError=queryOpenShadowTrees('*').filter(visible)
+      .map(e=>normalized(e.innerText||e.textContent)).filter(text=>errorPattern.test(text))
+      .sort((a,b)=>a.length-b.length)[0];
+    const responseError=normalized(document.body?.innerText||'').match(/Http response at [^\n]*?level[^\n]*?http status code:\s*\d{3}|HTTP status code:\s*[45]\d\d/i)?.[0];
+    if(visiblePageError)messages.push(visiblePageError);
+    if(responseError)messages.push(responseError);
+    return [...new Set(messages)].join('\n').slice(0,1000);
+  }
   function wavDuration(buffer){
     if(buffer.byteLength<44)return 0;
     const view=new DataView(buffer);
@@ -165,60 +190,49 @@
       const id=crypto.randomUUID();
       const finish=buffer=>{clearTimeout(timer);window.removeEventListener('message',receive);resolve(buffer);};
       const receive=event=>{
-        if(event.source===window&&event.origin===location.origin&&event.data?.type==='bliss-enzo-download-result'&&event.data.id===id)finish(event.data.buffer);
+        if(event.source===window&&event.origin===location.origin&&event.data?.type==='bliss-enzo-download-result'&&event.data.id===id)finish(event.data.downloaded ? "downloaded" : event.data.buffer);
       };
-      const timer=setTimeout(()=>finish(null),3000);
+      const timer=setTimeout(()=>finish(null),25000);
       window.addEventListener('message',receive);
       window.postMessage({type:'bliss-enzo-read-download',id},location.origin);
     });
   }
   async function captureAudio(){
-    const deadline=Date.now()+600000;
+    // Bound the browser-side wait so the app never stays busy for several
+    // minutes if AI Studio's UI or download handoff breaks.
+    const deadline=Date.now()+85000;
+    let completedWithoutAudioAt=0;
     reportProgress('waiting_for_audio');
     while(Date.now()<deadline){
+      if(cancelRequested)fail('Enzo audio generation was stopped.');
       const alert=alerts();
-      if(/failed to generate|permission denied|quota|usage limit|something went wrong|internal error/i.test(alert))fail(`Google AI Studio speech generation failed: ${alert}`);
+      if(/failed to generate|permission denied|quota|usage limit|something went wrong|internal error|http status code:\s*[45]\d\d|http response at .*level/i.test(alert))fail(`Google AI Studio speech generation failed: ${alert}`);
       // AI Studio exposes a short streaming preview before the final render.
       // Do not capture until its Run control is back (generation finished).
       const generationComplete=!!findRun();
       const media=queryOpenShadowTrees('audio').filter(e=>e.currentSrc||e.src).sort((a,b)=>b.duration-a.duration);
-      const candidates=media.filter(e=>{
-        const source=e.currentSrc||e.src;
-        const prior=baselineAudio.get(source);
-        const duration=Number.isFinite(e.duration)?e.duration:0;
-        const changed=prior===undefined||duration>prior+1;
-        const embeddedWav=/^data:audio\/(?:wav|wave);base64,/i.test(source)&&source.length>1000;
-        return generationComplete&&e.readyState>=2&&changed&&!rejectedAudioSources.has(source)&&(duration>=minimumAudioDuration||embeddedWav);
-      });
-      for(const ready of candidates){
-        const source=ready.currentSrc||ready.src;
-        const buffer=await audioBufferFrom(source);
-        if(buffer.byteLength<1000||buffer.byteLength>24_000_000)fail('The generated audio file is empty or too large to transfer to Bliss.');
-        const duration=wavDuration(buffer)||ready.duration;
-        // The player can become available just before its streamed WAV is
-        // finalized. Keep waiting for AI Studio to replace/update the source.
-        if(duration<minimumAudioDuration){rejectedAudioSources.add(source);continue;}
-        reportProgress('retrieving_audio');
-        let binary='';const bytes=new Uint8Array(buffer);for(let offset=0;offset<bytes.length;offset+=0x8000)binary+=String.fromCharCode(...bytes.subarray(offset,offset+0x8000));
-        return {audio_base64:btoa(binary),duration_seconds:duration};
-      }
-      const link=generationComplete&&nodes('a[download]',(text,e)=>/\.(?:wav|wave)$/i.test(e.download||e.href||text)&&!baselineDownloads.has(e.href))[0];
-      if(link){
-        reportProgress('retrieving_audio');
-        const response=await fetch(link.href);if(response.ok){const buffer=await response.arrayBuffer();if(buffer.byteLength>1000&&buffer.byteLength<=24_000_000){const duration=wavDuration(buffer);if(duration>=minimumAudioDuration){let binary='';const bytes=new Uint8Array(buffer);for(let offset=0;offset<bytes.length;offset+=0x8000)binary+=String.fromCharCode(...bytes.subarray(offset,offset+0x8000));return {audio_base64:btoa(binary),duration_seconds:duration};}}}
-      }
-      if(generationComplete&&nodes(buttons,(text,e)=>[text,e.title,e.getAttribute('aria-label')].some(value=>/^Download(?: audio| WAV)?$/i.test(normalized(value)))).length){
+      const hasDownloadButton=generationComplete && nodes(buttons, (text,e) =>
+        !e.disabled && e.getAttribute('aria-disabled') !== 'true' &&
+        [text,e.title,e.getAttribute('aria-label')].some(value=>/^Download(?: audio| WAV)?$/i.test(normalized(value))))[0];
+      if(hasDownloadButton){
         reportProgress('retrieving_audio');
         const buffer=await readDownloadButton();
-        const duration=buffer instanceof ArrayBuffer?wavDuration(buffer):0;
-        if(duration>=minimumAudioDuration){
-          reportProgress('retrieving_audio');
+        const clocks=queryOpenShadowTrees('*').filter(e=>e.childElementCount===0).map(e=>normalized(e.textContent)).filter(t=>/^\d+:\d{2}$/.test(t));
+        const seconds=Math.max(0,...clocks.map(t=>t.split(':').reduce((v,n)=>60*v+Number(n),0)));
+        const duration=buffer instanceof ArrayBuffer ? wavDuration(buffer) : 0;
+        if(duration>=minimumAudioDuration && seconds && Math.abs(duration-seconds)<1.5){
           let binary='';
           const bytes=new Uint8Array(buffer);
-          for(let offset=0;offset<bytes.length;offset+=0x8000)binary+=String.fromCharCode(...bytes.subarray(offset,offset+0x8000));
-          return {audio_base64:btoa(binary),duration_seconds:duration};
+          for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
+          return {audio_base64:btoa(binary)};
         }
+        hasDownloadButton.click();
+        return {download_requested:true};
       }
+      if(generationComplete&&!hasDownloadButton){
+        if(!completedWithoutAudioAt)completedWithoutAudioAt=Date.now();
+        else if(Date.now()-completedWithoutAudioAt>60000)fail('AI Studio finished without creating audio for Bliss to capture. Check the AI Studio error and retry.');
+      }else completedWithoutAudioAt=0;
       await wait(500);
     }
     fail('No completed WAV audio appeared in Google AI Studio within 10 minutes. Check the tab before retrying.');
@@ -235,8 +249,18 @@
   chrome.runtime.onMessage.addListener((message,sender,reply)=>{
     if(sender.id!==chrome.runtime.id||message.type!=='enzo-audio-command')return;
     if(message.action==='ping'){reply({ready:true,documentId,protocol:1});return;}
+    if(message.action==='cancel'){
+      if(busy&&activeCommandId===message.commandId){
+        cancelRequested=true;
+        const stop=nodes(buttons,text=>/^(?:Stop|Cancel) (?:generating|generation|speech)$/i.test(text))[0];
+        stop?.click();
+      }
+      reply({cancelled:cancelRequested});
+      return;
+    }
     if(busy){reply({error:'An earlier Enzo Audio action is still running. Inspect the speech tab before retrying.'});return;}
     busy=true;
+    cancelRequested=false;
     activeCommandId=message.commandId||'';
     (async()=>{
       if(message.action==='prepare'){
@@ -252,6 +276,7 @@
         rejectedAudioSources=new Set();
         baselineAudio=new Map(queryOpenShadowTrees('audio').map(e=>[e.currentSrc||e.src,Number.isFinite(e.duration)?e.duration:0]).filter(([src])=>src));
         baselineDownloads=new Set(nodes('a[download]',(text,e)=>/\.(?:wav|wave)$/i.test(e.download||e.href||text)).map(e=>e.href));
+        window.postMessage({type:"bliss-enzo-start"},location.origin);
         run.click();
         try{
           await until(()=>!findRun()||
