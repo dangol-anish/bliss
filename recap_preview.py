@@ -24,6 +24,11 @@ from narration import accepted_selection, digest
 from panel_review import latest_strip, open_strip, read_review
 from renumber import chapter_folder, chapter_images, directories
 from studio_bridge import local_request
+from subscribe_overlay import (
+    LANDSCAPE_START_SECONDS,
+    OverlayCancelled,
+    apply_subscribe_overlay,
+)
 
 VOICE = "en-US-SteffanNeural"
 SPEED = 1.2
@@ -32,7 +37,7 @@ SIZE = (1280, 720)
 BELL = Path(__file__).resolve().parent / "data" / "episode-one-bell.mp3"
 MOVES = ("left", "right", "in", "up", "out", "down", "right", "up", "left", "out", "down", "in")
 SLIDES = {"left": (-110, 0), "right": (110, 0), "up": (0, -65), "down": (0, 65)}
-RENDER_VERSION = 10
+RENDER_VERSION = 11
 
 
 class PreviewRequest(BaseModel):
@@ -279,7 +284,8 @@ def apply_watermark(canvas):
     canvas.paste(watermark, (width - watermark.width - 22, height - watermark.height - 18), watermark)
 
 
-def render(folder, source, beats, target, report, *, opening_bell=False, size=SIZE, panel_image=None, continuous_motion=True, cancel_event=None):
+def render(folder, source, beats, target, report, *, opening_bell=False, size=SIZE, panel_image=None,
+           continuous_motion=True, subscribe_overlay=True, cancel_event=None):
     check_cancelled(cancel_event)
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise ValueError("Install FFmpeg to generate a preview.")
@@ -381,6 +387,14 @@ def render(folder, source, beats, target, report, *, opening_bell=False, size=SI
                     errors.seek(0)
                     raise RuntimeError(errors.read() or "FFmpeg could not encode the preview.")
         (work / "preview.mp4").replace(target)
+    if subscribe_overlay:
+        try:
+            apply_subscribe_overlay(
+                target, start_seconds=LANDSCAPE_START_SECONDS, size=size, cancel_event=cancel_event,
+            )
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
     report(100)
     return [(panel, frame / FPS) for panel, frame in frames]
 
@@ -516,14 +530,26 @@ def install(app, downloads, *, lock=None):
                         beats = [beat for reply in selected["replies"] for beat in reply["beats"]]
                         render(selected["folder"], source, beats, clip,
                                lambda value: report(limit * (index * 100 + value) // (len(clips) * 100)), opening_bell=opening_bell,
+                               subscribe_overlay=len(clips) == 1,
                                cancel_event=cancel_event)
                     report(limit * (index + 1) // len(clips))
                 if len(clips) > 1:
                     join_previews([clip[3] for clip in clips], target, cancel_event)
+                    report(96)
+                    try:
+                        apply_subscribe_overlay(
+                            target, start_seconds=LANDSCAPE_START_SECONDS, size=SIZE,
+                            cancel_event=cancel_event,
+                        )
+                    except BaseException:
+                        target.unlink(missing_ok=True)
+                        raise
             check_cancelled(cancel_event)
             report(100)
             return {"key": key, "ready": True}
         except PreviewCancelled:
+            return {"cancelled": True}
+        except OverlayCancelled:
             return {"cancelled": True}
         except HTTPException:
             raise

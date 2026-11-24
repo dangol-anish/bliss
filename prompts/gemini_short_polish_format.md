@@ -8,7 +8,9 @@ Then format this Short as JSON matching the saved schema. Return one object with
 
 Panel rules:
 - Use only the supplied chapter and panel IDs for this Short.
-- Use 5–24 shots, in source reading order. Never reuse a panel.
+- Aim for 55–65 distinct shots for a roughly 60–65 second Short. Choose each panel by matching its source cue and source narration to the specific action, reaction, or detail being spoken. Never select a panel simply because it is nearby.
+- Put the first cue at the first spoken word. Space cues roughly every 3–4 spoken words and cover the final words too. Aim for panel holds under 1.5 seconds at 1.2× playback; actual speech timing can vary, so preserve narration order and do not invent cues. If exact word timestamps are supplied, use those instead of estimating.
+- Keep selections in source reading order and never reuse a panel.
 - Each cue must be an exact substring of its beat's narration, appear exactly once, and follow narration order.
 - Do not claim to see the panels; use the source narration as evidence.
 

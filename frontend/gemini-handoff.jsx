@@ -8,8 +8,8 @@ import { fieldControlClass } from "./ui/input";
 import { toast } from "./notifications.js";
 
 const areaStyle = "min-h-48 w-full rounded-md border border-white/15 bg-transparent p-3 text-sm leading-relaxed";
-const settingsKey = "bliss.geminiHandoff.settings.v1";
-const draftKey = "bliss.geminiHandoff.draft.v1";
+const settingsKey = "bliss.geminiHandoff.settings.v2";
+const draftKey = "bliss.geminiHandoff.draft.v2";
 const stages = [
   ["plan", "Stage 1 — Plan"],
   ["script", "Stage 2 — Script"],

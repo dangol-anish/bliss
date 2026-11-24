@@ -38,13 +38,19 @@ export function WorkflowActivity() {
   }, []);
 
   if (!operations.length) return null;
-  return <ul aria-label="Active operations" className="mt-3 grid gap-2 border-t border-white/10 px-2 pt-3 text-xs text-muted-foreground">
-    {operations.map(({ id, stage, label, percent, series, chapter, end_chapter }) =>
-      <li key={id}>
-        <a href={`#${stage}`} className="block break-words hover:text-white">
-          {label}{Number.isInteger(percent) ? ` · ${percent}%` : ""}
-          {series && <span className="block">{series} · {chapter}{end_chapter && end_chapter !== chapter ? `–${end_chapter}` : ""}</span>}
-        </a>
-      </li>)}
-  </ul>;
+  return <section aria-label="Background activity" role="status" aria-live="polite"
+    className="mx-1 mt-2 grid gap-2 rounded-lg border border-white/15 bg-neutral-900 px-3 py-2 sm:mx-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:px-4">
+    <ul aria-label="Active operations" className="grid gap-2">
+      {operations.map(({ id, stage, label, percent, series, chapter, end_chapter }) =>
+        <li key={id}>
+          <a href={`#${stage}`} className="flex min-w-0 items-center justify-between gap-3 hover:text-white">
+            <span className="min-w-0">
+              <span className="block text-xs font-medium text-muted-foreground">In progress · {label}</span>
+              {series && <span className="block truncate text-sm">{series} · {chapter}{end_chapter && end_chapter !== chapter ? `–${end_chapter}` : ""}</span>}
+            </span>
+            <span className="shrink-0 text-sm font-semibold tabular-nums">{Number.isInteger(percent) ? `${percent}%` : "Running"}</span>
+          </a>
+        </li>)}
+    </ul>
+  </section>;
 }

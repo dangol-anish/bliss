@@ -64,7 +64,7 @@ Select a chapter and choose **Start Narration** to send its saved images to AI S
 
 ### Preview
 
-Install FFmpeg (including ffprobe), then open **Preview** and select a chapter with a saved narration checkpoint. **Generate Preview** uses Edge TTS online for Steffan at 1.2× and saves the voiceover and word timings locally for reuse. Play the resulting MP4 in Bliss or choose **Download** to save a copy.
+Install FFmpeg (including ffprobe), then open **Preview** and select a chapter with a saved narration checkpoint. **Generate Preview** uses Edge TTS online for Steffan at 1.2× and saves the voiceover and word timings locally for reuse. Preview renders, including multi-chapter ranges, receive the keyed channel subscribe animation at seven seconds. Play the resulting MP4 in Bliss or choose **Download** to save a copy.
 
 Episode 1 opens with [Bell Notification by ALEXIS_GAMING_CAM](https://pixabay.com/sound-effects/film-special-effects-bell-notification-337658/), under the Pixabay Content License. Save it locally as `data/episode-one-bell.mp3`. When moving Bliss to another computer, copy this file into that checkout's `data` folder.
 
@@ -75,3 +75,7 @@ Open **Gemini Handoff**, choose a manhwa and inclusive chapter range, set the nu
 The **Reference transcripts folder** setting defaults to `reference_transcripts/` under the Bliss app folder. Add `.txt` narration examples there; Bliss reads up to three non-empty files in alphabetical order. You can enter another folder path in the UI. The folder path and chapters-per-Short setting are saved in this browser. If no examples can be read, Bliss tells you and still builds the prompts.
 
 For multiple Shorts, run Stage 3 once per Short, paste each one-Short JSON result into the merge boxes, then click **Merge & Check panel cues and structure**. Bliss combines the replies and runs its existing structure, count, timing, and panel checks. Review story accuracy against the saved narration.
+
+### Branded videos
+
+Short renders include the keyed channel subscribe animation after the opening hook, with vertical framing above the captions. The source asset is `assets/youtube-modern-subscribe-1920x1080.mp4`; keep it with the app when packaging Bliss. The animation starts at four seconds in Shorts and seven seconds in Preview renders.

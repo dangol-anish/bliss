@@ -103,7 +103,9 @@ export function ChapterBatch({ section, buttonLabel = "Batch", disabled = false 
       for (; index < queue.length && !stop.current; index++) {
         current = queue[index];
         const label = itemName(current);
-        const report = value => setProgress(`${index + 1}/${queue.length} · ${label} · ${Math.floor(value)}%`);
+        const report = value => setProgress(typeof value === "string"
+          ? `${index + 1}/${queue.length} · ${label} · ${value}`
+          : `${index + 1}/${queue.length} · ${label} · ${Math.floor(value)}%`);
         report(0);
         const result = await runBatchItem(action, current, { minimum, maximum, reviewChapters }, report, () => stop.current);
         if (result?.review && !stop.current) {

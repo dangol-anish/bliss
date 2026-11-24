@@ -5,7 +5,7 @@ import { NativeSelect } from "./ui/native-select";
 import { fieldControlClass } from "./ui/input";
 import { toast } from "./notifications.js";
 
-const draftKey = "bliss.geminiHandoff.draft.v1";
+const draftKey = "bliss.geminiHandoff.draft.v2";
 const speechPlayground = "https://aistudio.google.com/generate-speech?model=gemini-3.8-flash-tts";
 
 async function request(path, body) {

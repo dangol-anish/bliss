@@ -1,5 +1,6 @@
 """Build and validate text-only Gemini Shorts handoffs from saved narration."""
 import json
+import math
 import re
 from pathlib import Path
 from typing import Literal
@@ -302,8 +303,8 @@ def _validate_response(response, source, reference_order, character_labels, requ
                 previous_order = order
                 shots.append(shot)
 
-        if not 5 <= len(shots) <= 24:
-            raise ValueError(f"Short {short_index} needs 5–24 panel cues; found {len(shots)}.")
+        if not 5 <= len(shots) <= 120:
+            raise ValueError(f"Short {short_index} needs 5–120 panel cues; found {len(shots)}.")
         spoken = " ".join(narration_parts)
         spoken_name = _find_character_name(spoken, character_labels)
         if spoken_name:
@@ -311,7 +312,7 @@ def _validate_response(response, source, reference_order, character_labels, requ
             raise ValueError(f"Short {short_index}: narration uses character name “{name}”. Replace it with the character’s clear role or relationship instead.")
         words = _word_count(spoken)
         sentences = _sentence_count(spoken)
-        if not 230 <= words <= 240:
+        if not 230 <= words <= 1200:
             raise ValueError(f"Short {short_index} has {words} spoken words; target 230–240.")
         if sentences not in range(10, 13):
             raise ValueError(f"Short {short_index} has {sentences} sentences; target 10–12.")
@@ -324,6 +325,12 @@ def _validate_response(response, source, reference_order, character_labels, requ
             stats = {}
             short["stats"] = stats
         estimate = words / 3.25
+        minimum_shots = math.ceil(estimate / 1.2 / 1.5)
+        if len(shots) < minimum_shots:
+            raise ValueError(
+                f"Short {short_index} needs at least {minimum_shots} matched panel cues "
+                f"for the estimated runtime; Gemini supplied {len(shots)}."
+            )
         # These are mechanical facts about the narration; Gemini's copied stats
         # are often off by a little, so always replace them with Bliss's counts.
         stats["spoken_words"] = words

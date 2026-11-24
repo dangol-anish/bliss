@@ -10,8 +10,56 @@ export async function batchRequest(path, body, signal) {
   });
   if (response.status === 204) return null;
   const result = await response.json();
-  if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Check the selection and settings.");
+  if (!response.ok) {
+    const error = new Error(typeof result.detail === "string" ? result.detail : "Check the selection and settings.");
+    error.status = response.status;
+    throw error;
+  }
   return result;
+}
+
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function waitForPreviewConflict(item, report, stopped) {
+  const catalog = await batchRequest("/api/preview/series");
+  const chapters = catalog.find(entry => entry.name === item.series)?.chapters ?? [];
+  const start = chapters.indexOf(item.chapter);
+  const end = chapters.indexOf(item.end_chapter || item.chapter);
+  const overlaps = operation => {
+    if (operation.stage !== "preview" || operation.series !== item.series) return false;
+    const otherStart = chapters.indexOf(operation.chapter);
+    const otherEnd = chapters.indexOf(operation.end_chapter || operation.chapter);
+    if (start < 0 || end < start || otherStart < 0 || otherEnd < otherStart) return true;
+    return otherStart <= end && start <= otherEnd;
+  };
+
+  while (!stopped()) {
+    const active = await batchRequest("/api/workflow/active");
+    const conflicts = active.filter(overlaps);
+    if (!conflicts.length) return true;
+    const conflict = conflicts[0];
+    const percent = Number.isInteger(conflict.percent) ? ` (${conflict.percent}%)` : "";
+    report(`Waiting for ${conflict.chapter || "the current"} preview to finish${percent}`);
+    await wait(1000);
+  }
+  return false;
+}
+
+async function ensureBatchPreview(item, details, report, stopped) {
+  const query = new URLSearchParams(item);
+  let current = details;
+  while (!stopped()) {
+    if (current.ready) return current;
+    try {
+      await runWithProgress("/api/preview/generate", { ...item, key: current.key }, "/api/preview/progress", report);
+      return current;
+    } catch (error) {
+      if (error.status !== 409 || !/^Cannot start rendering a preview; .* is using .+\.$/i.test(error.message)) throw error;
+      if (!await waitForPreviewConflict(item, report, stopped)) return null;
+      current = await batchRequest(`/api/preview/chapter?${query}`);
+    }
+  }
+  return null;
 }
 
 export async function runWithProgress(path, payload, progressPath, report) {
@@ -67,11 +115,10 @@ export async function runBatchItem(action, item, settings, report, stopped) {
       return;
     }
     case "render": {
-      const details = await batchRequest(`/api/preview/chapter?${query}`);
+      let details = await batchRequest(`/api/preview/chapter?${query}`);
       if (stopped()) return;
-      if (!details.ready) {
-        await runWithProgress("/api/preview/generate", { ...item, key: details.key }, "/api/preview/progress", report);
-      }
+      details = await ensureBatchPreview(item, details, report, stopped);
+      if (!details || stopped()) return;
       query.set("preview", details.key);
       return { watch: `/?${query}#preview`, download: `/api/preview/video/${details.key}?${new URLSearchParams(item)}&download=true` };
     }

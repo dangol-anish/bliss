@@ -33,7 +33,7 @@
                 },
                 "shots": {
                   "type": "array",
-                  "description": "Five to twenty-four ordered panel cues per Short, using supplied chapter and panel IDs only.",
+                  "description": "Narration-matched panel cues using supplied IDs only. Aim for 55–65 distinct cues, spaced to limit holds to 1.5 seconds.",
                   "items": {
                     "type": "object",
                     "properties": {

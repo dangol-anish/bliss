@@ -133,8 +133,9 @@ function DownloaderLayout() {
             <a href="#backup" aria-current={backupSelected ? "page" : undefined}>Backup</a>
           </Button>
         </nav>
-        <WorkflowActivity />
       </aside>
+      <div className="flex min-w-0 flex-1 flex-col">
+      <WorkflowActivity />
       <main hidden={step !== "#downloader"} aria-label="Downloader" className={workspaceClass}>
         <form id="download-form" className="grid max-w-lg gap-4">
           <fieldset id="download-rows" className="grid min-w-0 gap-4">
@@ -196,6 +197,7 @@ function DownloaderLayout() {
           <Stitch />
         </main>
       )}
+      </div>
     </>
   );
 }

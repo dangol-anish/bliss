@@ -57,6 +57,24 @@
     const controlState=[label(voiceControl),voiceControl.value,voiceControl.getAttribute('aria-valuetext'),voiceControl.getAttribute('data-value'),voiceControl.parentElement?.innerText].join(' ');
     if(!/\bEnzo\b/i.test(controlState))fail('Google AI Studio did not confirm Enzo as the selected voice. Nothing was submitted.');
   }
+  function enzoPickerOpen(){
+    return nodes(buttons,text=>/^Enzo\s*\(Current\)$/i.test(text)).length>0;
+  }
+  async function dismissEnzoPicker(){
+    if(!enzoPickerOpen())return;
+    const current=nodes(buttons,text=>/^Enzo\s*\(Current\)$/i.test(text))[0];
+    const close=nodes(buttons,(text,e)=>
+      [text,e.title,e.getAttribute('aria-label'),e.getAttribute('mattooltip')]
+        .some(value=>/^close(?: panel| voice picker| speaker settings)?$/i.test(normalized(value))));
+    for(let container=current.parentElement;container;container=container.parentElement||container.getRootNode().host){
+      const matches=close.filter(button=>container.contains(button));
+      if(matches.length!==1)continue;
+      matches[0].click();
+      for(let attempt=0;attempt<12&&enzoPickerOpen();attempt++)await wait(200);
+      break;
+    }
+    if(enzoPickerOpen())fail('The Enzo picker could not be dismissed. Close the voice panel in AI Studio and retry.');
+  }
   function setText(element,value){
     element.focus();
     if(element.matches('textarea,input')){
@@ -102,6 +120,7 @@
     }
     reportProgress('selecting_voice');
     await chooseEnzo();
+    await dismissEnzoPicker();
     field=await until(()=>findScriptField());
     reportProgress('entering_narration');
     setText(field,payload.narration);
@@ -141,6 +160,18 @@
     try{const response=await fetch(source,{signal:controller.signal});if(!response.ok)fail('The generated audio could not be read from the speech preview.');return await response.arrayBuffer();}
     finally{clearTimeout(timer);}
   }
+  function readDownloadButton(){
+    return new Promise(resolve=>{
+      const id=crypto.randomUUID();
+      const finish=buffer=>{clearTimeout(timer);window.removeEventListener('message',receive);resolve(buffer);};
+      const receive=event=>{
+        if(event.source===window&&event.origin===location.origin&&event.data?.type==='bliss-enzo-download-result'&&event.data.id===id)finish(event.data.buffer);
+      };
+      const timer=setTimeout(()=>finish(null),3000);
+      window.addEventListener('message',receive);
+      window.postMessage({type:'bliss-enzo-read-download',id},location.origin);
+    });
+  }
   async function captureAudio(){
     const deadline=Date.now()+600000;
     reportProgress('waiting_for_audio');
@@ -176,6 +207,18 @@
         reportProgress('retrieving_audio');
         const response=await fetch(link.href);if(response.ok){const buffer=await response.arrayBuffer();if(buffer.byteLength>1000&&buffer.byteLength<=24_000_000){const duration=wavDuration(buffer);if(duration>=minimumAudioDuration){let binary='';const bytes=new Uint8Array(buffer);for(let offset=0;offset<bytes.length;offset+=0x8000)binary+=String.fromCharCode(...bytes.subarray(offset,offset+0x8000));return {audio_base64:btoa(binary),duration_seconds:duration};}}}
       }
+      if(generationComplete&&nodes(buttons,(text,e)=>[text,e.title,e.getAttribute('aria-label')].some(value=>/^Download(?: audio| WAV)?$/i.test(normalized(value)))).length){
+        reportProgress('retrieving_audio');
+        const buffer=await readDownloadButton();
+        const duration=buffer instanceof ArrayBuffer?wavDuration(buffer):0;
+        if(duration>=minimumAudioDuration){
+          reportProgress('retrieving_audio');
+          let binary='';
+          const bytes=new Uint8Array(buffer);
+          for(let offset=0;offset<bytes.length;offset+=0x8000)binary+=String.fromCharCode(...bytes.subarray(offset,offset+0x8000));
+          return {audio_base64:btoa(binary),duration_seconds:duration};
+        }
+      }
       await wait(500);
     }
     fail('No completed WAV audio appeared in Google AI Studio within 10 minutes. Check the tab before retrying.');
@@ -204,11 +247,24 @@
       }
       if(message.action==='submit'){
         reportProgress('submitting_audio');
+        await dismissEnzoPicker();
         const run=findRun();if(!run)fail('Google AI Studio has not enabled speech generation. Nothing was submitted.');
         rejectedAudioSources=new Set();
         baselineAudio=new Map(queryOpenShadowTrees('audio').map(e=>[e.currentSrc||e.src,Number.isFinite(e.duration)?e.duration:0]).filter(([src])=>src));
         baselineDownloads=new Set(nodes('a[download]',(text,e)=>/\.(?:wav|wave)$/i.test(e.download||e.href||text)).map(e=>e.href));
-        run.click();reportProgress('waiting_for_audio');return {submitted:true};
+        run.click();
+        try{
+          await until(()=>!findRun()||
+            nodes(buttons,text=>/^(Stop|Cancel) (generating|generation|speech)$/i.test(text)).length||
+            queryOpenShadowTrees('audio').some(e=>{
+              const source=e.currentSrc||e.src;
+              return source&&!baselineAudio.has(source);
+            }),8000);
+        }catch{
+          fail('AI Studio did not show that speech generation started after Run was clicked. Check the speech tab before retrying.');
+        }
+        reportProgress('waiting_for_audio');
+        return {submitted:true};
       }
       if(message.action==='capture')return captureAudio();
       fail('Unknown Enzo Audio action.');

@@ -4,7 +4,7 @@ import { Label } from "./ui/label";
 import { NativeSelect } from "./ui/native-select";
 import { toast } from "./notifications.js";
 
-const draftKey = "bliss.geminiHandoff.draft.v1";
+const draftKey = "bliss.geminiHandoff.draft.v2";
 const fieldClass = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm";
 
 async function request(path, options = {}) {
@@ -110,7 +110,7 @@ export function ShortVideo() {
           </NativeSelect>
         </div>
         {selected && <>
-          <p className="text-sm text-muted-foreground">Uses {selected.short.beats.reduce((sum, beat) => sum + (beat.shots?.length || 0), 0)} panel cues from the validated Short and its {selected.audio.duration_seconds}s Enzo WAV. The finished video speeds the audio to 1.2× and keeps panel changes in sync with the spoken cues. Each panel fills the 9:16 frame, with fast hard cuts and continuous camera motion throughout its hold, no blurred background, and a persistent Unlimited Manhwa watermark.</p>
+          <p className="text-sm text-muted-foreground">Uses {selected.short.beats.reduce((sum, beat) => sum + (beat.shots?.length || 0), 0)} panel cues from the validated Short and its {selected.audio.duration_seconds}s Enzo WAV. Removes dead-air pauses, then rebuilds panel and caption timing to match the tightened voice. The voice and music share 1.2× tempo. Music is mixed at 10% volume, ducked under speech, faded at the ends, and trimmed to the video duration. Captions show one word at a time in bold yellow with a thick black outline, centered at 50% height. Panel changes follow spoken cues as instant cuts; brief timing overruns are corrected automatically, while longer natural pauses keep their narration timing. Small panels use a blurred fill, and the camera zooms during each hold. The Unlimited Manhwa watermark stays on screen.</p>
           <Button className="w-fit" disabled={busy} onClick={create}>{busy ? "Rendering Short video…" : "Create Short Video"}</Button>
         </>}
       </>}
@@ -123,6 +123,9 @@ export function ShortVideo() {
           <div>
             <p className="font-medium">{video.series} · {video.title}</p>
             <p className="text-sm text-muted-foreground">{video.duration_seconds}s at {video.playback_speed || 1}× · 1080 × 1920 · {video.panels} panels</p>
+            {video.background_music && <p className="text-xs text-muted-foreground">{video.background_music} · loops as needed · {Math.round(video.background_music_volume * 100)}% volume · {video.background_music_speed}× tempo · ducked under voice</p>}
+            {video.silence_removed_seconds !== undefined && <p className="text-xs text-muted-foreground">Removed {video.silence_removed_seconds}s of dead air from the voiceover</p>}
+            {video.captions && <p className="text-xs text-muted-foreground">Word captions · bold bright yellow · one word, no punctuation · 50% height · {video.caption_sync_method === "whisper_word_timing" ? "Whisper synced" : "estimated timing"}</p>}
             <p className="text-xs text-muted-foreground">
               {video.sync_method === "whisper_tiny_word_timestamps"
                 ? "Whisper word timing · panel changes follow the spoken cue"
@@ -132,7 +135,7 @@ export function ShortVideo() {
                     ? "Beat timestamp estimate · Whisper word timing unavailable"
                     : "Earlier sync · estimated from narration length"}
             </p>
-            {video.motion_method === "fast_constant_zoom_in_per_panel_hold" && <p className="text-xs text-muted-foreground">Fast steady zoom in throughout every panel hold</p>}
+            {video.motion_method === "continuous_centered_zoom_with_spoken_cue_timing" && <p className="text-xs text-muted-foreground">Continuous zoom · instant cue cuts · longest hold {video.max_panel_seconds}s</p>}
           </div>
           <Button variant="outline" size="sm" asChild><a href={`/api/short-video/file/${video.id}?download=true`}>Download MP4</a></Button>
         </div>
