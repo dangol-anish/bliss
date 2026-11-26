@@ -424,6 +424,7 @@ def _download_series(url, start, end, root, report_progress, cancellation, creat
     hosts, referer = (WEBTOON_IMAGES, WEBTOON_ROOT) if is_webtoon else (WEEB_IMAGES, WEEB_ROOT)
     total = last - first + 1
     completed = 0
+    downloaded_chapters = []
 
     def report(chapter_fraction=0):
         if report_progress is not None:
@@ -434,6 +435,7 @@ def _download_series(url, start, end, root, report_progress, cancellation, creat
         identity = chapter.id if re.fullmatch(r"[A-Za-z0-9]+", chapter.id) else str(position)
         target = chapter_directory(directory, identity, chapter.title, position)
         if target.is_dir():
+            downloaded_chapters.append(target.name)
             completed += 1
             report()
             continue
@@ -447,8 +449,9 @@ def _download_series(url, start, end, root, report_progress, cancellation, creat
                 cancellation.check()
                 staging.rename(target)
                 created.append(target)
+            downloaded_chapters.append(target.name)
         except (DownloadError, ValueError, OSError) as exc:
             raise DownloadError(f"{chapter.title or position}: {exc} ({completed} chapters already saved.)") from exc
         completed += 1
         report()
-    return {"chapters": completed, "folder": str(directory)}
+    return {"chapters": completed, "folder": str(directory), "chapter_folders": downloaded_chapters}
