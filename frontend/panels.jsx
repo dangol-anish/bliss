@@ -1,3 +1,5 @@
+import { adjust, centeredBox, clamp, nextPanel, touchesStripBoundary } from "./panel-keyboard.mjs";
+import { gutterBoundedGap, jumpEdge, scanTileGutters } from "./panel-snap-lines.mjs";
 import { ChapterBatch } from "./chapter-batch.jsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "./ui/button";
@@ -6,6 +8,31 @@ import { NativeSelect } from "./ui/native-select";
 import { toast } from "./notifications";
 
 const emptyBoxes = [];
+const keyboardSetting = "bliss.panels.fastEdit";
+const edgeLabels = { move: "Whole box", w: "Left edge", n: "Top edge", e: "Right edge", s: "Bottom edge" };
+function cursorMode(edge) {
+  if (edge === "n" || edge === "s") return "vertical";
+  if (edge === "w" || edge === "e") return "horizontal";
+  if (edge === "draw") return "draw";
+  return "move";
+}
+const shortcuts = [
+  ["W", "Next box"],
+  ["2", "Previous box"],
+  ["Z", "Delete selected box"],
+  ["X", "Next suspicious box"],
+  ["G", "Next uncovered gap"],
+  ["Arrows / Shift + arrows", "Move top, bottom, left, or right edge"],
+  ["Alt / Cmd + arrows", "Move by 10 / 1 pixel"],
+  ["A", "Add a starter box at viewport center"],
+  ["Click empty space twice / N", "First click top-left, second bottom-right"],
+  ["Double-click same empty point", "Add a gutter-bounded region"],
+  ["Delete / Backspace", "Delete selected box (alternate)"],
+  ["Ctrl or Cmd + Z", "Undo"],
+  ["Ctrl or Cmd + Shift + Z / Ctrl + Y", "Redo"],
+  ["Ctrl or Cmd + S", "Save current chapter"],
+  ["? / Escape", "Open help / clear selection or close help"],
+];
 const zoomLevels = [0, 10, 20, 30, 40, 55, 70, 85, 100, 125];
 const selectClass = "h-9 min-w-0 rounded-md border border-input bg-background pl-3 text-sm";
 const handles = [
@@ -19,25 +46,6 @@ const handles = [
   ["w", "-left-1.5 top-1/2 -translate-y-1/2 cursor-ew-resize"],
 ];
 const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-
-function clamp(value, min, max) {
-  return Math.min(Math.max(value, min), max);
-}
-
-function adjust(box, dx, dy, edge, width, height) {
-  const [left, top, right, bottom] = box;
-  if (edge === "move") {
-    dx = clamp(dx, -left, width - right);
-    dy = clamp(dy, -top, height - bottom);
-    return [left + dx, top + dy, right + dx, bottom + dy];
-  }
-  return [
-    edge.includes("w") ? clamp(left + dx, 0, right - 1) : left,
-    edge.includes("n") ? clamp(top + dy, 0, bottom - 1) : top,
-    edge.includes("e") ? clamp(right + dx, left + 1, width) : right,
-    edge.includes("s") ? clamp(bottom + dy, top + 1, height) : bottom,
-  ];
-}
 
 function readingOrder(a, b) {
   return a.box[1] - b.box[1] || a.box[0] - b.box[0];
@@ -66,7 +74,18 @@ export function Panels({ active }) {
   const [boxes, setBoxes] = useState(emptyBoxes);
   const [saved, setSaved] = useState(emptyBoxes);
   const [undo, setUndo] = useState([]);
+  const [redo, setRedo] = useState([]);
+  const [keyboardEditing, setKeyboardEditing] = useState(() => localStorage.getItem(keyboardSetting) !== "false");
+  const [keyboardEdge, setKeyboardEdge] = useState("move");
+  const [pointerAction, setPointerAction] = useState("");
+  const [drawMode, setDrawMode] = useState(false);
+  const [drawAnchor, setDrawAnchor] = useState(null);
+  const help = useRef(null);
   const [selected, setSelected] = useState(null);
+  const [selectedMany, setSelectedMany] = useState(() => new Set());
+  const [reviewMode, setReviewMode] = useState(false);
+  const [reviewed, setReviewed] = useState(() => new Set());
+  const [gapCursor, setGapCursor] = useState(-1);
   const [chapterDrafts, setChapterDrafts] = useState(new Map());
   const [reload, setReload] = useState(0);
   const [pending, setPending] = useState("");
@@ -74,7 +93,13 @@ export function Panels({ active }) {
   const [zoomIndex, setZoomIndex] = useState(2);
   const [draft, setDraft] = useState(null);
   const [tileError, setTileError] = useState(false);
+  const [gutters, setGutters] = useState([]);
   const drag = useRef(null);
+  const keyboardHandler = useRef(null);
+  const navigationAnchor = useRef(null);
+  const tapGrab = useRef(null);
+  const drawCorner = useRef(null);
+  const ignoreDoubleClick = useRef(false);
   const nextBoxId = useRef(0);
   const canvas = useRef(null);
   const viewport = useRef(null);
@@ -87,6 +112,12 @@ export function Panels({ active }) {
   const chapterKey = JSON.stringify([series, chapter]);
   const hasEdits = dirty || chapterDrafts.size > 0;
   const canEdit = document?.boxes != null;
+
+  useLayoutEffect(() => {
+    if (pointerAction) window.document.documentElement.dataset.panelsCursor = pointerAction;
+    else delete window.document.documentElement.dataset.panelsCursor;
+    return () => delete window.document.documentElement.dataset.panelsCursor;
+  }, [pointerAction]);
 
   useEffect(() => {
     if (!active) return;
@@ -127,6 +158,7 @@ export function Panels({ active }) {
       setBoxes(cached.boxes);
       setSaved(cached.saved);
       setUndo(cached.undo);
+      setRedo(cached.redo);
       return;
     }
     const controller = new AbortController();
@@ -147,6 +179,44 @@ export function Panels({ active }) {
     window.addEventListener("beforeunload", confirmClose);
     return () => window.removeEventListener("beforeunload", confirmClose);
   }, [hasEdits]);
+
+  useEffect(() => {
+    if (!document?.width || !document?.height || !document?.tile_height) {
+      setGutters([]);
+      return;
+    }
+    const controller = new AbortController();
+    setGutters([]);
+    (async () => {
+      const found = [];
+      const surface = globalThis.document.createElement("canvas");
+      const context = surface.getContext("2d", { willReadFrequently: true });
+      if (!context || typeof createImageBitmap !== "function") return;
+      for (let index = 0; index < Math.ceil(document.height / document.tile_height); index += 1) {
+        const params = new URLSearchParams({ series, chapter, source: document.source });
+        const response = await fetch(`/api/panels/tile/${index}?${params}`, { signal: controller.signal });
+        if (!response.ok) continue;
+        const bitmap = await createImageBitmap(await response.blob());
+        surface.width = bitmap.width;
+        surface.height = bitmap.height;
+        context.drawImage(bitmap, 0, 0);
+        const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+        found.push(...scanTileGutters(pixels, bitmap.width, bitmap.height, index * document.tile_height));
+        bitmap.close();
+      }
+      if (!controller.signal.aborted) {
+        found.sort((a, b) => a.top - b.top);
+        const merged = [];
+        for (const run of found) {
+          const previous = merged.at(-1);
+          if (previous && run.top <= previous.bottom) previous.bottom = Math.max(previous.bottom, run.bottom);
+          else merged.push({ ...run });
+        }
+        setGutters(merged);
+      }
+    })().catch(() => {});
+    return () => controller.abort();
+  }, [document, series, chapter, reload]);
 
   useLayoutEffect(() => {
     const anchor = zoomAnchor.current;
@@ -181,7 +251,13 @@ export function Panels({ active }) {
     setBoxes(records);
     setSaved(records);
     setUndo([]);
-    setSelected(null);
+    setRedo([]);
+    setKeyboardEdge("move");
+    setSelected(records[0]?.id ?? null);
+    navigationAnchor.current = null;
+    setSelectedMany(new Set());
+    setReviewed(new Set());
+    setGapCursor(-1);
     setTileError(false);
   }
 
@@ -190,12 +266,15 @@ export function Panels({ active }) {
     const nextId = nextBoxId.current;
     setChapterDrafts(current => {
       const drafts = new Map(current);
-      if (dirty) drafts.set(chapterKey, { document, boxes, saved, undo, nextId });
+      if (dirty) drafts.set(chapterKey, { document, boxes, saved, undo, redo, nextId });
       else drafts.delete(chapterKey);
       localEdits.current = drafts.size > 0;
       return drafts;
     });
     openReview(null);
+    drawCorner.current = null;
+    setDrawAnchor(null);
+    setDrawMode(false);
     setSeries(nextSeries);
     setChapter(nextChapter);
     viewport.current?.scrollTo(0, 0);
@@ -267,7 +346,8 @@ export function Panels({ active }) {
 
   function apply(next) {
     localEdits.current = true;
-    setUndo(history => [...history.slice(-49), boxes]);
+    setUndo(history => [...history, boxes]);
+    setRedo([]);
     setBoxes(next.sort(readingOrder));
   }
 
@@ -280,17 +360,164 @@ export function Panels({ active }) {
   function undoEdit() {
     if (!undo.length) return;
     const previous = undo.at(-1);
+    const stillPresent = previous.some(row => row.id === selected);
     localEdits.current = previous !== saved || chapterDrafts.size > 0;
     setBoxes(previous);
     setUndo(undo.slice(0, -1));
-    setSelected(null);
+    if (keyboardEditing) setRedo(history => [...history, boxes]);
+    setSelected(stillPresent ? selected : (previous[0]?.id ?? null));
     flushPanelRefresh();
   }
 
+  function redoEdit() {
+    if (!redo.length) return;
+    const next = redo.at(-1);
+    const stillPresent = next.some(row => row.id === selected);
+    localEdits.current = next !== saved || chapterDrafts.size > 0;
+    setUndo(history => [...history, boxes]);
+    setRedo(redo.slice(0, -1));
+    setBoxes(next);
+    setSelected(stillPresent ? selected : (next[0]?.id ?? null));
+    flushPanelRefresh();
+  }
+
+  function reveal(row) {
+    setSelected(row.id);
+    viewport.current.focus({ preventScroll: true });
+    canvas.current.querySelector(`[data-panel-id="${row.id}"]`)
+      ?.scrollIntoView({ block: "center", inline: "nearest" });
+  }
+
+  function navigate(direction, uncertain = false) {
+    const overlaps = row => boxes.some(other => other.id !== row.id
+      && Math.max(0, Math.min(row.box[2], other.box[2]) - Math.max(row.box[0], other.box[0]))
+        * Math.max(0, Math.min(row.box[3], other.box[3]) - Math.max(row.box[1], other.box[1])) > 0);
+    const matches = uncertain || reviewMode
+      ? row => touchesStripBoundary(row.box, document.width, document.height) || overlaps(row)
+      : undefined;
+    const deletedAt = navigationAnchor.current;
+    const startIndex = deletedAt === null ? null : direction > 0 ? deletedAt - 1 : deletedAt;
+    const row = nextPanel(boxes, selected, direction, matches, startIndex);
+    if (row) {
+      reveal(row);
+      navigationAnchor.current = null;
+      if (reviewMode) setReviewed(old => new Set(old).add(row.id));
+    }
+    else if (uncertain) toast.info("No boxes touch a strip boundary.");
+  }
+
+  function navigateGap() {
+    const gaps = [];
+    for (let i = 0; i + 1 < gutters.length; i += 1) {
+      const top = gutters[i].bottom;
+      const bottom = gutters[i + 1].top;
+      if (bottom - top > 1 && !boxes.some(row => row.box[1] <= (top + bottom) / 2 && row.box[3] >= (top + bottom) / 2)) gaps.push({ top, bottom });
+    }
+    if (!gaps.length) { toast.info("No gutter-bounded uncovered region found."); return; }
+    const next = (gapCursor + 1) % gaps.length;
+    setGapCursor(next);
+    const rect = canvas.current.getBoundingClientRect();
+    const y = gaps[next].top + (gaps[next].bottom - gaps[next].top) / 2;
+    viewport.current.scrollTop += rect.top + y * rect.width / document.width - viewport.current.getBoundingClientRect().top - viewport.current.clientHeight / 2;
+  }
+
+  function addCentered() {
+    const scroller = viewport.current;
+    const view = scroller.getBoundingClientRect();
+    const strip = canvas.current.getBoundingClientRect();
+    if (!strip.width || !strip.height) return;
+    const x = (view.left + scroller.clientWidth / 2 - strip.left) * document.width / strip.width;
+    const y = (view.top + scroller.clientHeight / 2 - strip.top) * document.height / strip.height;
+    const box = centeredBox(x, y, document.width, document.height);
+    const id = nextBoxId.current++;
+    apply([...boxes, { id, box }]);
+    setSelected(id);
+    viewport.current.focus({ preventScroll: true });
+  }
+
+  function pointInArtwork(event) {
+    const rect = canvas.current.getBoundingClientRect();
+    const scale = document.width / rect.width;
+    return {
+      x: clamp(Math.round((event.clientX - rect.left) * scale), 0, document.width),
+      y: clamp(Math.round((event.clientY - rect.top) * scale), 0, document.height),
+    };
+  }
+
+  function addFromGap(event) {
+    if (ignoreDoubleClick.current) {
+      ignoreDoubleClick.current = false;
+      return;
+    }
+    if (!keyboardEditing || !canEdit || pending) return;
+    const point = pointInArtwork(event);
+    if (boxes.some(row => point.x >= row.box[0] && point.x <= row.box[2] && point.y >= row.box[1] && point.y <= row.box[3])) return;
+    const gap = gutterBoundedGap(point.y, gutters, document.height);
+    if (!gap) return;
+    const [before, after] = gap;
+    const id = nextBoxId.current++;
+    apply([...boxes, { id, box: [0, before, document.width, after] }]);
+    setSelected(id);
+    event.preventDefault();
+  }
+
+  function keyboardShortcut(event) {
+    const key = event.key.toLowerCase();
+    if (event.altKey) return false;
+    const hasCommand = event.metaKey || event.ctrlKey;
+    if (hasCommand && key === "s") {
+      event.preventDefault();
+      if (!pending && !drag.current && dirty && !event.repeat) save();
+      return true;
+    }
+    if (pending || drag.current) return false;
+    if (hasCommand) {
+      if (!((key === "z" && event.shiftKey) || (key === "y" && !event.shiftKey && event.ctrlKey))) return false;
+      redoEdit();
+      viewport.current.focus({ preventScroll: true });
+    } else if (key === "?" && !event.repeat) {
+      help.current?.showModal();
+    } else if (key === "w") navigate(1);
+    else if (key === "2") navigate(-1);
+    else if (key === "z") {
+      event.preventDefault();
+      if (!event.repeat) remove();
+    }
+    else if (key === "f") stepChapter(1);
+    else if (key === "e") stepChapter(-1);
+    else if (key === "x") navigate(1, true);
+    else if (key === "g") navigateGap();
+    else if (key === "a") {
+      if (!event.repeat) addCentered();
+    } else if (key === "n" && !event.repeat) {
+      drawCorner.current = null;
+      setDrawAnchor(null);
+      setDrawMode(true);
+      toast.info("Draw a box with two clicks: first corner, then opposite corner.");
+    } else return false;
+    event.preventDefault();
+    return true;
+  }
+
   function remove() {
-    if (selected === null) return;
-    apply(boxes.filter(row => row.id !== selected));
+    if (selected === null && !selectedMany.size) return;
+    if (selectedMany.size) {
+      const removed = selectedMany;
+      const indexes = boxes.flatMap((row, index) => removed.has(row.id) ? [index] : []);
+      const index = indexes.length ? Math.min(...indexes) : 0;
+      const remaining = boxes.filter(row => !removed.has(row.id));
+      apply(remaining);
+      setSelectedMany(new Set());
+      setSelected(null);
+      navigationAnchor.current = index;
+      viewport.current.focus({ preventScroll: true });
+      return;
+    }
+    const deletedIndex = boxes.findIndex(row => row.id === selected);
+    const remaining = boxes.filter(row => row.id !== selected);
+    apply(remaining);
     setSelected(null);
+    navigationAnchor.current = deletedIndex;
     viewport.current.focus({ preventScroll: true });
   }
 
@@ -301,13 +528,47 @@ export function Panels({ active }) {
   function begin(event, row, edge) {
     if (event.button !== 0 || pending || drag.current) return;
     event.stopPropagation();
+    if (event.shiftKey && row) {
+      setSelectedMany(old => new Set(old).add(row.id));
+      setSelected(row.id);
+      return;
+    }
+    if (row) navigationAnchor.current = null;
+    if (row && !event.shiftKey) setSelectedMany(new Set());
     setSelected(row?.id ?? null);
+    if (keyboardEditing && row) {
+      event.preventDefault();
+      if (tapGrab.current) {
+        const edit = tapGrab.current;
+        tapGrab.current = null;
+        setPointerAction("");
+        setDraft(null);
+        if (edit.box.some((value, i) => value !== edit.original[i])) replaceBox(edit.id, edit.box);
+        return;
+      }
+      const rect = canvas.current.getBoundingClientRect();
+      const scale = document.width / rect.width;
+      const x = (event.clientX - rect.left) * scale;
+      const y = (event.clientY - rect.top) * scale;
+      const [left, top, right, bottom] = row.box;
+      const distances = [
+        [Math.abs(x - left), "w"], [Math.abs(y - top), "n"],
+        [Math.abs(x - right), "e"], [Math.abs(y - bottom), "s"],
+      ].sort((a, b) => a[0] - b[0]);
+      const activeEdge = edge !== "move" ? edge : distances[0][0] <= 16 ? distances[0][1] : null;
+      if (!activeEdge) return;
+      tapGrab.current = { id: row.id, original: row.box, box: row.box, edge: activeEdge, x, y };
+      setPointerAction(cursorMode(activeEdge));
+      viewport.current.focus({ preventScroll: true });
+      return;
+    }
     const rect = canvas.current.getBoundingClientRect();
     drag.current = {
       id: row?.id ?? null, original: row?.box, box: row?.box, edge,
       pointerId: event.pointerId,
       x: event.clientX - rect.left, y: event.clientY - rect.top, moved: false, frame: 0,
     };
+    setPointerAction(cursorMode(edge));
     // Capture on the stable canvas. Resize handles move with the preview box;
     // capturing on a moving handle can lose the pointer before pointerup.
     canvas.current.setPointerCapture(event.pointerId);
@@ -318,6 +579,31 @@ export function Panels({ active }) {
     if (!event.shiftKey && event.target.closest("button")) return;
     event.preventDefault();
     viewport.current.focus({ preventScroll: true });
+    if (keyboardEditing && !event.shiftKey) {
+      const point = pointInArtwork(event);
+      if (!drawCorner.current) {
+        drawCorner.current = point;
+        setPointerAction("draw");
+        setDrawAnchor(point);
+        return;
+      }
+      const first = drawCorner.current;
+      drawCorner.current = null;
+      setPointerAction("");
+      setDrawAnchor(null);
+      setDrawMode(false);
+      if (event.detail > 1 && Math.abs(first.x - point.x) <= 8 && Math.abs(first.y - point.y) <= 8) {
+        ignoreDoubleClick.current = false;
+        addFromGap(event);
+        ignoreDoubleClick.current = true;
+        return;
+      }
+      const id = nextBoxId.current++;
+      apply([...boxes, { id, box: [Math.min(first.x, point.x), Math.min(first.y, point.y), Math.max(first.x, point.x), Math.max(first.y, point.y)] }]);
+      setSelected(id);
+      ignoreDoubleClick.current = event.detail > 1;
+      return;
+    }
     begin(event, null, "draw");
   }
 
@@ -349,6 +635,30 @@ export function Panels({ active }) {
   }
 
   function move(event) {
+    if (tapGrab.current) {
+      const edit = tapGrab.current;
+      const scroller = viewport.current;
+      const view = scroller.getBoundingClientRect();
+      if (event.clientY < view.top + 32) scroller.scrollTop -= 16;
+      else if (event.clientY > view.bottom - 32) scroller.scrollTop += 16;
+      const rect = canvas.current.getBoundingClientRect();
+      const scale = document.width / rect.width;
+      const x = (event.clientX - rect.left) * scale;
+      const y = (event.clientY - rect.top) * scale;
+      const edge = edit.edge;
+      let box = adjust(edit.original, Math.round(x - edit.x), Math.round(y - edit.y), edge, document.width, document.height);
+      const index = ({ w: 0, n: 1, e: 2, s: 3 })[edge];
+      const lines = edge === "n" || edge === "s"
+        ? [...gutters.flatMap(item => [item.top, item.bottom]), ...boxes.flatMap(item => item.id === edit.id ? [] : [item.box[1], item.box[3]])]
+        : boxes.flatMap(item => item.id === edit.id ? [] : [item.box[0], item.box[2]]);
+      const nearest = lines.reduce((best, candidate) => Math.abs(candidate - box[index]) < Math.abs(best - box[index]) ? candidate : best, box[index]);
+      if (!event.metaKey && !event.ctrlKey && Math.abs(nearest - box[index]) <= 40) box = adjust(box,
+        edge === "w" || edge === "e" ? nearest - box[index] : 0,
+        edge === "n" || edge === "s" ? nearest - box[index] : 0, edge, document.width, document.height);
+      edit.box = box;
+      setDraft({ id: edit.id, box });
+      return;
+    }
     const edit = drag.current;
     if (!edit || edit.pointerId !== event.pointerId) return;
     edit.clientX = event.clientX;
@@ -380,6 +690,7 @@ export function Panels({ active }) {
     cancelAnimationFrame(edit.frame);
     if (!cancelled) updateDrag(edit, event.clientX, event.clientY);
     drag.current = null;
+    setPointerAction("");
     setDraft(null);
     if (cancelled || !edit.moved) {
       flushPanelRefresh();
@@ -401,13 +712,27 @@ export function Panels({ active }) {
   }
 
   function keyboard(event) {
+    if (!active || !canEdit) return;
+    if (keyboardEditing && canEdit && keyboardShortcut(event)) return;
     if (pending || drag.current) return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z" && !event.shiftKey) {
       event.preventDefault();
       undoEdit();
+      if (keyboardEditing && canvas.current?.contains(event.target)) {
+        viewport.current.focus({ preventScroll: true });
+      }
       return;
     }
     if (event.key === "Escape") {
+      if (tapGrab.current) {
+        tapGrab.current = null;
+        setPointerAction("");
+        setDraft(null);
+      }
+      drawCorner.current = null;
+      setPointerAction("");
+      setDrawAnchor(null);
+      setDrawMode(false);
       setSelected(null);
       viewport.current.focus({ preventScroll: true });
       return;
@@ -416,21 +741,62 @@ export function Panels({ active }) {
     if (!row) return;
     if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
-      remove();
+      if (!keyboardEditing || !event.repeat) remove();
     }
     const direction = arrows[event.key];
-    if (direction && !event.metaKey && !event.ctrlKey) {
+    if (direction) {
       event.preventDefault();
-      const step = event.shiftKey ? 10 : 1;
-      const edge = event.target.dataset.edge || "move";
-      const box = adjust(row.box, direction[0] * step, direction[1] * step, edge, document.width, document.height);
+      const edge = event.key === "ArrowUp" || event.key === "ArrowDown"
+        ? (event.shiftKey ? "s" : "n")
+        : (event.shiftKey ? "e" : "w");
+      setKeyboardEdge(edge);
+      const axisLines = edge === "n" || edge === "s"
+        ? [...gutters.flatMap(item => [item.top, item.bottom]), ...boxes.flatMap(item => item.id === row.id ? [] : [item.box[1], item.box[3]])]
+        : boxes.flatMap(item => item.id === row.id ? [] : [item.box[0], item.box[2]]);
+      let box = row.box;
+      if (!event.metaKey && !event.ctrlKey && !event.altKey) {
+        box = jumpEdge(row.box, edge, direction[0] || direction[1], axisLines,
+          edge === "n" || edge === "s" ? 0 : 0,
+          edge === "n" || edge === "s" ? document.height : document.width);
+      }
+      if (box === row.box || event.metaKey || event.ctrlKey || event.altKey) {
+        const step = event.metaKey || event.ctrlKey ? 1 : event.altKey ? 10 : 1;
+        box = adjust(row.box, direction[0] * step, direction[1] * step, edge, document.width, document.height);
+      }
       if (box.some((value, index) => value !== row.box[index])) replaceBox(row.id, box);
     }
   }
 
+  keyboardHandler.current = keyboard;
+  useEffect(() => {
+    function onKeyDown(event) {
+      const target = event.target;
+      if (target instanceof HTMLElement && target.closest("input, textarea, [contenteditable='true']")) return;
+      if (target instanceof HTMLElement && target.closest("select")) return;
+      keyboardHandler.current?.(event);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (active && canEdit && keyboardEditing) viewport.current?.focus({ preventScroll: true });
+  }, [active, canEdit, keyboardEditing]);
+
   const chapters = seriesList?.find(item => item.name === series)?.chapters ?? [];
+  const suspiciousRows = boxes.filter(row => touchesStripBoundary(row.box, document?.width ?? 0, document?.height ?? 0)
+    || boxes.some(other => other.id !== row.id
+      && Math.max(0, Math.min(row.box[2], other.box[2]) - Math.max(row.box[0], other.box[0]))
+        * Math.max(0, Math.min(row.box[3], other.box[3]) - Math.max(row.box[1], other.box[1])) > 0));
+  const uncheckedSuspicious = suspiciousRows.filter(row => !reviewed.has(row.id)).length;
   return (
     <section className="flex h-full min-h-0 flex-col gap-3">
+      <style>{`
+        html[data-panels-cursor="move"], html[data-panels-cursor="move"] * { cursor: grabbing !important; }
+        html[data-panels-cursor="vertical"], html[data-panels-cursor="vertical"] * { cursor: ns-resize !important; }
+        html[data-panels-cursor="horizontal"], html[data-panels-cursor="horizontal"] * { cursor: ew-resize !important; }
+        html[data-panels-cursor="draw"], html[data-panels-cursor="draw"] * { cursor: crosshair !important; }
+      `}</style>
       <div className="flex flex-wrap items-end gap-2">
         <div className="grid min-w-0 max-w-64 gap-1">
           <Label htmlFor="panel-series">Series</Label>
@@ -448,6 +814,19 @@ export function Panels({ active }) {
             {chapters.map(name => <option key={name}>{name}</option>)}
           </NativeSelect>
         </div>
+        <label className="flex h-9 items-center gap-2 text-sm">
+          <input type="checkbox" checked={keyboardEditing} onChange={event => {
+            const enabled = event.target.checked;
+            localStorage.setItem(keyboardSetting, String(enabled));
+            setKeyboardEditing(enabled);
+            setKeyboardEdge("move");
+            setRedo([]);
+          }} />
+          Fast edit
+        </label>
+        {keyboardEditing && <Button type="button" variant="outline" onClick={() => help.current.showModal()}>
+          Shortcuts
+        </Button>}
         <ChapterBatch section="panels" buttonLabel="Batch Detect" disabled={!!pending} />
         <Button type="button" variant="outline" disabled={!hasEdits || !!pending} onClick={() => save(true)}>
           Save All
@@ -465,23 +844,43 @@ export function Panels({ active }) {
           </div>
         )}
       </div>
+      {keyboardEditing && (
+        <dialog ref={help} aria-labelledby="panel-shortcut-title"
+          className="m-auto max-h-[90vh] max-w-lg overflow-auto rounded-xl border border-input bg-background p-5 text-foreground backdrop:bg-black/60">
+          <h2 id="panel-shortcut-title" className="mb-2 text-lg font-semibold">Panel shortcuts</h2>
+          <p className="mb-3 text-sm">Tab to Chapter artwork to use these shortcuts.</p>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+            {shortcuts.map(([key, action]) => (
+              <div key={key} className="contents"><dt><kbd>{key}</kbd></dt><dd>{action}</dd></div>
+            ))}
+          </dl>
+          <p className="my-3 text-sm">Boundary contact comes from box geometry. Detector confidence is unavailable in saved reviews.</p>
+          <form method="dialog"><Button type="submit" variant="outline">Close</Button></form>
+        </dialog>
+      )}
       {seriesList?.length === 0 && <p className="text-sm text-muted-foreground">Stitch a chapter to review its panels here.</p>}
       {canEdit && (
-        <div className="flex flex-wrap items-center gap-2" onKeyDown={keyboard}>
-          <Button variant="outline" disabled={selected === null || !!pending} onClick={remove}>Delete</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" disabled={(selected === null && !selectedMany.size) || !!pending} onClick={remove}>Delete</Button>
+          {keyboardEditing && <Button variant={reviewMode ? "default" : "outline"} onClick={() => { setReviewMode(value => !value); setReviewed(new Set()); }}>Review mode</Button>}
           <Button variant="outline" disabled={!undo.length || !!pending} onClick={undoEdit}>Undo</Button>
+          {keyboardEditing && <Button variant="outline" disabled={!redo.length || !!pending} onClick={redoEdit}>Redo</Button>}
           <Button variant="outline" disabled={!dirty || !!pending} onClick={() => save()}>Save Edits</Button>
-          <span role="status" className="text-xs text-muted-foreground">{boxes.length} {boxes.length === 1 ? "panel" : "panels"}</span>
+          <span role="status" className="text-xs text-muted-foreground">{boxes.length} {boxes.length === 1 ? "panel" : "panels"}
+            {keyboardEditing && selected !== null && ` · Current box P${String(boxes.findIndex(row => row.id === selected) + 1).padStart(3, "0")} · ${edgeLabels[keyboardEdge]}`}
+            {keyboardEditing && ` · ${uncheckedSuspicious} suspicious to check`}
+            {drawAnchor && " · Click the bottom-right corner"}
+          </span>
           <p className="basis-full text-xs text-muted-foreground">Drag outside a box to draw. Drag a box to move it, or drag a handle to resize. Shift-drag to draw over a box.</p>
         </div>
       )}
-      <div ref={viewport} tabIndex={document ? 0 : undefined} onKeyDown={keyboard}
+      <div ref={viewport} tabIndex={document ? 0 : undefined}
         aria-label="Chapter artwork" className="min-h-0 flex-1 overflow-auto [scrollbar-width:none] rounded-xl focus-visible:outline focus-visible:outline-white/40">
         {document && (
           <div ref={canvas}
             className={`relative mx-auto select-none ${canEdit && !pending ? "cursor-crosshair" : ""}`}
             style={{ width: document.width * zoom / 100 }}
-            onPointerDownCapture={beginDrawing} onPointerMove={move}
+            onPointerDownCapture={beginDrawing} onPointerMove={move} onDoubleClick={addFromGap}
             onPointerUp={event => end(event)} onPointerCancel={event => end(event, true)}
             onLostPointerCapture={event => end(event)}>
             {Array.from({ length: Math.ceil(document.height / document.tile_height) }, (_, index) => (
@@ -495,6 +894,14 @@ export function Panels({ active }) {
                 }} />
             ))}
             <div className="pointer-events-none absolute inset-0">
+              {drawAnchor && <div role="status" aria-label="First corner selected" style={{
+                left: `${drawAnchor.x / document.width * 100}%`, top: `${drawAnchor.y / document.height * 100}%`,
+              }} className="pointer-events-none absolute z-[100] -translate-x-1/2 -translate-y-1/2">
+                <span className="absolute left-1/2 top-1/2 h-8 w-px -translate-x-1/2 -translate-y-1/2 bg-fuchsia-300 shadow-[0_0_3px_black]" />
+                <span className="absolute left-1/2 top-1/2 h-px w-8 -translate-x-1/2 -translate-y-1/2 bg-fuchsia-300 shadow-[0_0_3px_black]" />
+                <span className="absolute left-1/2 top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-fuchsia-500 shadow-[0_0_0_2px_black]" />
+                <span className="absolute left-4 top-[-18px] rounded border border-fuchsia-200 bg-black px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-md">START</span>
+              </div>}
               {draft?.id === null && (
                 <div aria-hidden="true" style={boxStyle(draft.box)}
                   className="absolute z-20 border-2 border-dashed border-yellow-300 shadow-[0_0_0_1px_black]" />
@@ -502,16 +909,18 @@ export function Panels({ active }) {
               {boxes.map((row, index) => {
                 const bounds = draft?.id === row.id ? draft.box : row.box;
                 const id = `P${String(index + 1).padStart(3, "0")}`;
-                const chosen = row.id === selected;
+                const chosen = row.id === selected || selectedMany.has(row.id);
                 return (
                   <div key={row.id}
                     className={`absolute ${chosen ? "z-10" : ""}`}
                     style={boxStyle(bounds)}>
-                    <button type="button" aria-label={`Panel ${id}`} aria-pressed={chosen} disabled={!!pending}
-                      className={`pointer-events-auto absolute inset-0 touch-none cursor-move border-yellow-300 shadow-[0_0_0_1px_black,inset_0_0_0_1px_black] ${chosen ? "border-4" : "border-[3px]"}`}
+                    <button type="button" data-panel-id={row.id} aria-label={`Panel ${id}`} aria-pressed={chosen} disabled={!!pending}
+                      className={`pointer-events-auto absolute inset-0 touch-none cursor-move ${chosen
+                        ? "border-4 border-cyan-300 shadow-[0_0_0_2px_black,0_0_0_5px_#22d3ee,inset_0_0_0_2px_black]"
+                        : "border-[3px] border-yellow-300 shadow-[0_0_0_1px_black,inset_0_0_0_1px_black]"}`}
                       onPointerDown={event => begin(event, row, "move")} onFocus={() => setSelected(row.id)}
                       onClick={event => { event.stopPropagation(); setSelected(row.id); }}>
-                      <span className="pointer-events-none absolute -left-0.5 -top-0.5 rounded-br bg-black px-1.5 py-0.5 text-[11px] font-semibold text-white">{id}</span>
+                      <span className={`pointer-events-none absolute -left-0.5 -top-0.5 rounded-br px-1.5 py-0.5 text-[11px] font-semibold text-white ${chosen ? "bg-cyan-700" : "bg-black"}`}>{chosen ? `CURRENT · ${id}` : id}</span>
                     </button>
                     {chosen && handles.map(([edge, position]) => (
                       <button key={edge} type="button" aria-label={`Resize panel ${id}, ${edge}`} data-edge={edge} disabled={!!pending}
