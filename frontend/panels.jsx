@@ -918,15 +918,15 @@ export function Panels({ active }) {
         * Math.max(0, Math.min(row.box[3], other.box[3]) - Math.max(row.box[1], other.box[1])) > 0));
   const uncheckedSuspicious = suspiciousRows.filter(row => !reviewed.has(row.id)).length;
   return (
-    <section className="flex h-full min-h-0 flex-col gap-3">
+    <section className="grid h-full min-h-0 grid-cols-1 gap-3 lg:grid-cols-[18rem_minmax(0,1fr)]">
       <style>{`
         html[data-panels-cursor="move"], html[data-panels-cursor="move"] * { cursor: grabbing !important; }
         html[data-panels-cursor="vertical"], html[data-panels-cursor="vertical"] * { cursor: ns-resize !important; }
         html[data-panels-cursor="horizontal"], html[data-panels-cursor="horizontal"] * { cursor: ew-resize !important; }
         html[data-panels-cursor="draw"], html[data-panels-cursor="draw"] * { cursor: crosshair !important; }
       `}</style>
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="grid min-w-0 max-w-64 gap-1">
+      <aside className="flex min-h-0 flex-col gap-4 overflow-y-auto rounded-xl border border-border bg-card p-4">
+        <div className="grid min-w-0 gap-1">
           <Label htmlFor="panel-series">Series</Label>
           <NativeSelect id="panel-series" className={selectClass} value={series} disabled={!!pending}
             onChange={event => selectChapter(event.target.value, "")}>
@@ -934,7 +934,7 @@ export function Panels({ active }) {
             {seriesList?.map(item => <option key={item.name}>{item.name}</option>)}
           </NativeSelect>
         </div>
-        <div className="grid min-w-0 max-w-64 gap-1">
+        <div className="grid min-w-0 gap-1">
           <Label htmlFor="panel-chapter">Chapter</Label>
           <NativeSelect id="panel-chapter" className={selectClass} value={chapter} disabled={!series || !!pending}
             onChange={event => selectChapter(series, event.target.value)}>
@@ -942,76 +942,17 @@ export function Panels({ active }) {
             {chapters.map(name => <option key={name}>{name}</option>)}
           </NativeSelect>
         </div>
-        <label className="flex h-9 items-center gap-2 text-sm">
-          <input type="checkbox" checked={keyboardEditing} onChange={event => {
-            const enabled = event.target.checked;
-            localStorage.setItem(keyboardSetting, String(enabled));
-            setKeyboardEditing(enabled);
-            setKeyboardEdge("move");
-            setRedo([]);
-          }} />
-          Fast edit
-        </label>
-        {keyboardEditing && <Button type="button" variant="outline" onClick={() => help.current.showModal()}>
-          Shortcuts
+        {canEdit && <Button className="w-full" disabled={!dirty || !!pending} onClick={() => save()}>
+          {pending === "save" ? "Saving…" : pending === "split" ? "Splitting…" : "Save & Split"}
         </Button>}
-        <ChapterBatch section="panels" buttonLabel="Batch Detect" disabled={!!pending} />
-        <Button type="button" variant="outline" disabled={!hasEdits || !!pending} onClick={() => save(true)}>
-          Save All
-        </Button>
-        {document && !canEdit && <Button aria-live="polite" disabled={!!pending || tileError} onClick={detect}>
-          {pending === "detect" ? `Detecting… ${progress}%` : "Detect Panels"}
-        </Button>}
-        {document && (
-          <div role="group" aria-label="Strip zoom" className="flex items-center gap-1">
-            <Button type="button" variant="outline" size="icon" aria-label="Zoom out" title="Zoom out"
-              disabled={zoomIndex === 0} onClick={() => changeZoom(-1)}>−</Button>
-            <span aria-live="polite" className="w-11 text-center text-xs tabular-nums text-muted-foreground">{zoom}%</span>
-            <Button type="button" variant="outline" size="icon" aria-label="Zoom in" title="Zoom in"
-              disabled={zoomIndex === zoomLevels.length - 1} onClick={() => changeZoom(1)}>+</Button>
-          </div>
-        )}
-      </div>
-      {keyboardEditing && (
-        <dialog ref={help} aria-labelledby="panel-shortcut-title"
-          className="m-auto max-h-[90vh] max-w-lg overflow-auto rounded-xl border border-input bg-background p-5 text-foreground backdrop:bg-black/60">
-          <h2 id="panel-shortcut-title" className="mb-2 text-lg font-semibold">Panel shortcuts</h2>
-          <p className="mb-3 text-sm">Tab to Chapter artwork to use these shortcuts.</p>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-            {shortcuts.map(([key, action]) => (
-              <div key={key} className="contents"><dt><kbd>{key}</kbd></dt><dd>{action}</dd></div>
-            ))}
-          </dl>
-          <p className="my-3 text-sm">Boundary contact comes from box geometry. Detector confidence is unavailable in saved reviews.</p>
-          <form method="dialog"><Button type="submit" variant="outline">Close</Button></form>
-        </dialog>
-      )}
-      {seriesList?.length === 0 && <p className="text-sm text-muted-foreground">Stitch a chapter to review its panels here.</p>}
-      {canEdit && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" disabled={(selected === null && !selectedMany.size) || !!pending} onClick={remove}>Delete</Button>
-          {keyboardEditing && <Button variant={reviewMode ? "default" : "outline"} onClick={() => { setReviewMode(value => !value); setReviewed(new Set()); }}>Review mode</Button>}
-          <Button variant="outline" disabled={!undo.length || !!pending} onClick={undoEdit}>Undo</Button>
-          {keyboardEditing && <Button variant="outline" disabled={!redo.length || !!pending} onClick={redoEdit}>Redo</Button>}
-          <Button variant="outline" disabled={!dirty || !!pending} onClick={() => save()}>
-            {pending === "save" ? "Saving…" : pending === "split" ? "Splitting…" : "Save & Split"}
-          </Button>
-          {splitProgress?.series === series && splitProgress?.chapter === chapter && <span role="status" className="text-xs text-muted-foreground">
-            {splitProgress.status === "failed" ? `Split failed: ${splitProgress.error}`
-              : `${splitProgress.message}${splitProgress.status === "running" ? ` · ${splitProgress.percent}%` : ""}`}
-          </span>}
-          <span role="status" className="text-xs text-muted-foreground">{boxes.length} {boxes.length === 1 ? "panel" : "panels"}
-            {keyboardEditing && selected !== null && ` · Current box P${String(boxes.findIndex(row => row.id === selected) + 1).padStart(3, "0")} · ${edgeLabels[keyboardEdge]}`}
-            {keyboardEditing && ` · ${uncheckedSuspicious} suspicious to check`}
-            {drawAnchor && " · Click the bottom-right corner"}
-          </span>
-          <p className="basis-full text-xs text-muted-foreground">Save &amp; Split writes panel edits and starts splitting images in the background (1,200–3,000 px default height).</p>
-          <p className="basis-full text-xs text-muted-foreground">Click empty space twice to draw; corners clicked in black areas snap to the nearest dark-to-art edge. Drag a box to move it, or drag a handle to resize.</p>
-        </div>
-      )}
+        {splitProgress?.series === series && splitProgress?.chapter === chapter && <span role="status" className="text-xs text-muted-foreground">
+          {splitProgress.status === "failed" ? `Split failed: ${splitProgress.error}`
+            : `${splitProgress.message}${splitProgress.status === "running" ? ` · ${splitProgress.percent}%` : ""}`}
+        </span>}
+      </aside>
       <div ref={viewport} tabIndex={document ? 0 : undefined}
         aria-label="Chapter artwork" onPointerDownCapture={beginDrawing}
-        className="min-h-0 flex-1 overflow-auto [scrollbar-width:none] rounded-xl focus-visible:outline focus-visible:outline-white/40">
+        className="min-h-0 min-w-0 overflow-auto [scrollbar-width:none] rounded-xl border border-border bg-black focus-visible:outline focus-visible:outline-white/40">
         {document && (
           <div ref={canvas}
             className={`relative mx-auto select-none ${canEdit && !pending ? "cursor-crosshair" : ""}`}

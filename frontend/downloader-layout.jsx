@@ -43,14 +43,8 @@ function DownloaderLayout() {
           <Button asChild variant={step === "#downloader" ? "secondary" : "ghost"} className="w-full justify-start">
             <a href="#downloader" aria-current={step === "#downloader" ? "page" : undefined}>Download &amp; Prepare</a>
           </Button>
-          <Button asChild variant={stitchSelected ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#stitch" aria-current={stitchSelected ? "page" : undefined}>Stitch</a>
-          </Button>
           <Button asChild variant={panelsSelected ? "secondary" : "ghost"} className="w-full justify-start">
             <a href="#panels" aria-current={panelsSelected ? "page" : undefined}>Panels</a>
-          </Button>
-          <Button asChild variant={splitSelected ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#split-strip" aria-current={splitSelected ? "page" : undefined}>Split Strip</a>
           </Button>
           <Button asChild variant={narrationSelected ? "secondary" : "ghost"} className="w-full justify-start">
             <a href="#narration" aria-current={narrationSelected ? "page" : undefined}>Narration</a>
