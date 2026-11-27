@@ -6,6 +6,7 @@ import { Button } from "./ui/button";
 import { Label } from "./ui/label";
 import { NativeSelect } from "./ui/native-select";
 import { toast } from "./notifications";
+import { apiFetch } from "./api.js";
 
 const emptyBoxes = [];
 const keyboardSetting = "bliss.panels.fastEdit";
@@ -64,12 +65,7 @@ function readingOrder(a, b) {
 }
 
 async function request(path, options) {
-  const response = await fetch(path, options);
-  if (!response.ok) {
-    const result = await response.json().catch(() => ({}));
-    throw new Error(typeof result.detail === "string" ? result.detail : "Bliss could not finish that action.");
-  }
-  return response;
+  return apiFetch(path, options, "Bliss could not finish the panel action. Check the chapter before retrying.");
 }
 
 function send(path, payload, method = "POST") {
@@ -272,8 +268,8 @@ export function Panels({ active }) {
       if (!context || typeof createImageBitmap !== "function") return;
       for (let index = 0; index < Math.ceil(document.height / document.tile_height); index += 1) {
         const params = new URLSearchParams({ series, chapter, source: document.source });
-        const response = await fetch(`/api/panels/tile/${index}?${params}`, { signal: controller.signal });
-        if (!response.ok) continue;
+        const response = await apiFetch(`/api/panels/tile/${index}?${params}`, { signal: controller.signal },
+          "Bliss could not load the chapter artwork. Reopen the chapter and try again.");
         const bitmap = await createImageBitmap(await response.blob());
         surface.width = bitmap.width;
         surface.height = bitmap.height;
@@ -292,7 +288,12 @@ export function Panels({ active }) {
         }
         setGutters(merged);
       }
-    })().catch(() => {});
+    })().catch(error => {
+      if (!controller.signal.aborted) {
+        setTileError(true);
+        toast.error(error.message);
+      }
+    });
     return () => controller.abort();
   }, [document, series, chapter, reload]);
 

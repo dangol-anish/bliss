@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { apiRequest } from "./api.js";
 
 export function WorkflowActivity() {
   const [operations, setOperations] = useState([]);
@@ -9,12 +10,10 @@ export function WorkflowActivity() {
     let previous = [];
     async function poll() {
       try {
-        const response = await fetch("/api/workflow/active", {
+        const active = await apiRequest("/api/workflow/active", {
           signal: controller.signal,
           cache: "no-store",
-        });
-        if (!response.ok) return;
-        const active = await response.json();
+        }, "Bliss could not refresh background activity.");
         if (controller.signal.aborted) return;
         const ids = new Set(active.map(operation => operation.id));
         for (const stage of new Set(previous.filter(operation => !ids.has(operation.id))

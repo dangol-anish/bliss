@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ChapterBatch } from "./chapter-batch.jsx";
@@ -9,9 +9,12 @@ import { Narration } from "./narration.jsx";
 import { RecapPreview } from "./recap-preview.jsx";
 import { Panels } from "./panels.jsx";
 import { SplitStrip } from "./split-strip.jsx";
-import { Shorts } from "./shorts.jsx";
+import { GeminiHandoff } from "./gemini-handoff.jsx";
+import { EnzoAudio } from "./enzo-audio.jsx";
+import { ShortVideo } from "./short-video.jsx";
 import { Stitch } from "./stitch.jsx";
 import { WorkflowActivity } from "./workflow-activity.jsx";
+import { SystemControl } from "./system-control.jsx";
 
 const workspaceClass = "min-w-0 flex-1 px-1 py-4 sm:px-5 sm:py-6";
 
@@ -22,17 +25,42 @@ function subscribeToStep(callback) {
 
 function currentStep() {
   const hash = window.location.hash;
-  return ["#stitch", "#panels", "#split-strip", "#narration", "#preview", "#shorts", "#backup"].includes(hash) ? hash : "#downloader";
+  if (["#gemini-handoff", "#enzo-audio", "#short-video"].includes(hash)) return "#shorts";
+  return ["#stitch", "#panels", "#split-strip", "#narration", "#preview", "#shorts", "#backup", "#system"].includes(hash) ? hash : "#downloader";
 }
 
 function DownloaderLayout() {
   const step = useSyncExternalStore(subscribeToStep, currentStep);
+  const [shortsTab, setShortsTab] = useState("gemini-handoff");
+  useEffect(() => {
+    function selectLinkedTab() {
+      const hash = window.location.hash.slice(1);
+      if (["gemini-handoff", "enzo-audio", "short-video"].includes(hash)) setShortsTab(hash);
+    }
+    selectLinkedTab();
+    return subscribeToStep(selectLinkedTab);
+  }, []);
+  useEffect(() => {
+    const pageNames = {
+      "#downloader": "Downloader",
+      "#panels": "Panels",
+      "#stitch": "Stitch",
+      "#split-strip": "Split Strip",
+      "#narration": "Narration",
+      "#preview": "Preview",
+      "#shorts": "Shorts",
+      "#backup": "Backup",
+      "#system": "System & Stop",
+    };
+    document.title = `${pageNames[step] || "Downloader"} | Bliss`;
+  }, [step]);
   const stitchSelected = step === "#stitch";
   const panelsSelected = step === "#panels";
   const previewSelected = step === "#preview";
   const narrationSelected = step === "#narration";
   const shortsSelected = step === "#shorts";
   const backupSelected = step === "#backup";
+  const systemSelected = step === "#system";
   const splitSelected = step === "#split-strip";
 
   return (
@@ -57,6 +85,9 @@ function DownloaderLayout() {
           </Button>
           <Button asChild variant={backupSelected ? "secondary" : "ghost"} className="w-full justify-start">
             <a href="#backup" aria-current={backupSelected ? "page" : undefined}>Backup</a>
+          </Button>
+          <Button asChild variant={systemSelected ? "secondary" : "ghost"} className="w-full justify-start">
+            <a href="#system" aria-current={systemSelected ? "page" : undefined}>System &amp; Stop</a>
           </Button>
         </nav>
         <WorkflowActivity />
@@ -85,13 +116,43 @@ function DownloaderLayout() {
           <RecapPreview />
         </main>
       )}
-      {shortsSelected && <main aria-label="Shorts" className={workspaceClass}><Shorts /></main>}
+      {shortsSelected && (
+        <main aria-label="Shorts" className={workspaceClass}>
+          <div className="mb-4 grid grid-cols-3 gap-2" role="group" aria-label="Shorts workflow">
+            <Button type="button" variant={shortsTab === "gemini-handoff" ? "secondary" : "outline"}
+              className="h-auto min-h-9 whitespace-normal px-2 py-2 text-xs sm:text-sm"
+              aria-pressed={shortsTab === "gemini-handoff"} onClick={() => setShortsTab("gemini-handoff")}>
+              Gemini Handoff
+            </Button>
+            <Button type="button" variant={shortsTab === "enzo-audio" ? "secondary" : "outline"}
+              className="h-auto min-h-9 whitespace-normal px-2 py-2 text-xs sm:text-sm"
+              aria-pressed={shortsTab === "enzo-audio"} onClick={() => setShortsTab("enzo-audio")}>
+              Enzo Audio
+            </Button>
+            <Button type="button" variant={shortsTab === "short-video" ? "secondary" : "outline"}
+              className="h-auto min-h-9 whitespace-normal px-2 py-2 text-xs sm:text-sm"
+              aria-pressed={shortsTab === "short-video"} onClick={() => setShortsTab("short-video")}>
+              Short Video
+            </Button>
+          </div>
+          <section hidden={shortsTab !== "gemini-handoff"} aria-label="Gemini Handoff">
+            <GeminiHandoff />
+          </section>
+          <section hidden={shortsTab !== "enzo-audio"} aria-label="Enzo Audio">
+            <EnzoAudio />
+          </section>
+          <section hidden={shortsTab !== "short-video"} aria-label="Short Video">
+            <ShortVideo active={shortsTab === "short-video"} />
+          </section>
+        </main>
+      )}
       {backupSelected && (
         <main aria-label="Backup" className={workspaceClass}>
           <div className="mb-3"><ChapterBatch section="backup" /></div>
           <Backup />
         </main>
       )}
+      {systemSelected && <main aria-label="System and stop Bliss" className={workspaceClass}><SystemControl /></main>}
       {stitchSelected && (
         <main aria-label="Stitch" className={workspaceClass}>
           <div className="mb-3"><ChapterBatch section="stitch" /></div>

@@ -5,6 +5,7 @@ import { Label } from "./ui/label";
 import { NativeSelect } from "./ui/native-select";
 import { fieldControlClass } from "./ui/input";
 import { cn } from "./ui/cn.js";
+import { apiRequest } from "./api.js";
 
 export function ChapterSelect({ id, label, options, placeholder, ...props }) {
   return (
@@ -32,9 +33,8 @@ export function Stitch() {
     const controller = new AbortController();
     async function loadSeries() {
       try {
-        const response = await fetch("/api/stitch/series", { signal: controller.signal, cache: "no-store" });
-        if (!response.ok) throw new Error("Could not load downloaded series.");
-        setCatalog(await response.json());
+        setCatalog(await apiRequest("/api/stitch/series", { signal: controller.signal, cache: "no-store" },
+          "Could not load downloaded chapters."));
       } catch (error) {
         if (!controller.signal.aborted) toast.error(error.message);
       }
@@ -53,13 +53,10 @@ export function Stitch() {
 
     async function updateProgress() {
       try {
-        const response = await fetch(`/api/stitch/progress/${progressId}`, {
-          signal: progress.signal,
-        });
-        if (response.ok) {
-          const { percent: current } = await response.json();
-          if (!progress.signal.aborted && Number.isInteger(current)) setPercent(current);
-        }
+        const { percent: current } = await apiRequest(`/api/stitch/progress/${progressId}`, {
+          signal: progress.signal, cache: "no-store",
+        }, "Could not read stitching progress.");
+        if (!progress.signal.aborted && Number.isInteger(current)) setPercent(current);
       } catch {
         // The stitch request reports any failure.
       } finally {
@@ -69,14 +66,12 @@ export function Stitch() {
 
     if (progressId) timer = setTimeout(updateProgress, 500);
     try {
-      const response = await fetch(`/api/stitch/${action}`, {
+      const result = await apiRequest(`/api/stitch/${action}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ series, chapter, end_chapter: end || chapter, progress_id: progressId }),
-      });
-      if (response.status === 204) return;
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.detail || "The chapter operation failed.");
+      }, "Could not finish the chapter operation. Check the selected chapter and try again.");
+      if (result == null) return;
       if (action === "create") {
         toast.success(`Created ${result.chapters} strip ${result.chapters === 1 ? "PDF" : "PDFs"}`);
       } else if (result.renamed) {

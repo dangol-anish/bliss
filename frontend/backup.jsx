@@ -2,14 +2,7 @@ import { useEffect, useState } from "react";
 import { ChapterSelect } from "./stitch.jsx";
 import { Button } from "./ui/button";
 import { toast } from "./notifications.js";
-
-async function request(path, options) {
-  const response = await fetch(path, options);
-  if (response.status === 204) return;
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.detail || "Backup request failed.");
-  return result;
-}
+import { apiRequest as request } from "./api.js";
 
 export function Backup() {
   const [catalog, setCatalog] = useState([]);
@@ -23,7 +16,7 @@ export function Backup() {
 
   useEffect(() => {
     const controller = new AbortController();
-    request("/api/stitch/series", { signal: controller.signal, cache: "no-store" })
+    request("/api/stitch/series", { signal: controller.signal, cache: "no-store" }, "Could not load downloaded chapters.")
       .then(setCatalog)
       .catch(error => { if (!controller.signal.aborted) toast.error(error.message); });
     return () => controller.abort();
@@ -37,13 +30,13 @@ export function Backup() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ series, chapter, end_chapter: end || chapter }),
-      });
+      }, "Could not finish the backup. Check the Backup page before trying again.");
       if (!result) return;
       setBackup(result);
       setChapter("");
       setEnd("");
       toast.success("Chapters moved to backup");
-      setCatalog(await request("/api/stitch/series", { cache: "no-store" }));
+      setCatalog(await request("/api/stitch/series", { cache: "no-store" }, "Backup finished, but Bliss could not refresh the chapter list."));
     } catch (error) {
       toast.error(error.message);
     } finally {

@@ -517,7 +517,13 @@ def start_queue(downloads, selected, retry, review=False):
         active = {"running": True, "status": "running", "message": "Connecting to AI Studio",
                   "series": selected["series"], "chapter": selected["chapter"],
                   "key": selected["key"], "completed": len(selected["replies"]), "total": len(selected["batches"])}
-        Thread(target=run_queue, args=(downloads, selected, review), daemon=True).start()
+        try:
+            Thread(target=run_queue, args=(downloads, selected, review), daemon=True).start()
+        except RuntimeError as exc:
+            logging.exception("Could not start narration worker")
+            active.update(running=False, status="paused",
+                          message="Bliss could not start narration. Restart Bliss and try again.")
+            raise HTTPException(503, "Bliss could not start narration. Restart Bliss and try again.") from exc
 
 
 def play_pause_sound():

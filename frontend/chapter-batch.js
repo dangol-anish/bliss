@@ -1,5 +1,7 @@
+import { apiRequest } from "./api.js";
+
 export async function batchRequest(path, body, signal) {
-  const response = await fetch(path, {
+  return apiRequest(path, {
     cache: "no-store",
     ...(body === undefined ? {} : {
       method: "POST",
@@ -7,11 +9,7 @@ export async function batchRequest(path, body, signal) {
       body: JSON.stringify(body),
     }),
     signal,
-  });
-  if (response.status === 204) return null;
-  const result = await response.json();
-  if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Check the selection and settings.");
-  return result;
+  }, "Check the selection and settings, then try again.");
 }
 
 export async function runWithProgress(path, payload, progressPath, report) {

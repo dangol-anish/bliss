@@ -1,5 +1,6 @@
 """Select one story in AI Studio and render its verified panel cues vertically."""
 import base64
+import errno
 import json
 import logging
 from contextlib import ExitStack
@@ -17,7 +18,8 @@ import studio_bridge
 from panel_review import open_strip, read_review
 from recap_preview import chapter_range, render
 
-VERTICAL = (720, 1280)
+VERTICAL = (1080, 1920)
+SHORT_SPEED = 1.1
 STRING = {"type": "string"}
 
 
@@ -62,6 +64,10 @@ class Selection(BaseModel):
     end_chapter: str | None = None
 
 
+class StartRequest(Selection):
+    regenerate: bool = False
+
+
 class Shot(BaseModel):
     panel_id: str
     cue: str = Field(min_length=1, max_length=160)
@@ -93,7 +99,7 @@ def validate_script(reply, allowed):
                 raise ValueError("AI Studio returned a panel ID or cut cue that Bliss could not verify.")
             last_end = index_in_text + len(shot.cue)
             shot_count += 1
-    if not 90 <= word_count <= 145 or not 5 <= shot_count <= 24:
+    if not 100 <= word_count <= 120 or not 5 <= shot_count <= 24:
         raise ValueError("AI Studio returned a script outside the Short's length or shot limits.")
     return short
 
@@ -203,7 +209,8 @@ def make_short(sources, notes, stop, report):
     photos = list(labeled_photos(ids, sources))
     evidence = [note for note in notes if set(note[1]).intersection(ids)]
     instruction = (
-        "Write one complete 40–60 second manhwa Short, 100–135 spoken words. "
+        "Write one complete manhwa Short designed to run about 45–50 seconds when spoken at 1.1× speed. "
+        "Use 100–120 spoken words, aiming near 110; keep the story concise rather than adding filler. "
         + STORY_STANDARD +
         "Open with a specific situation and its stakes. Avoid unexplained names, ranks, powers, and objects. "
         "Keep the source detail that makes the viewer understand the character's predicament. Show the choice "
@@ -243,15 +250,16 @@ def install(app, downloads, lock):
     guard = Lock()
     stop = Event()
     job = {}
+    app.state.stop_shorts = stop.set
 
     def target_for(selection):
         sources, notes = collect(downloads, selection)
-        key = narration.digest(["short", 2, selection.model_dump(), list(sources.values())[0][0].parent.name,
+        key = narration.digest(["short", 4, SHORT_SPEED, selection.model_dump(), list(sources.values())[0][0].parent.name,
                                 [entry[1:] for entry in sources.values()]])
         folder = next(iter(sources.values()))[0]
         return sources, notes, folder / "Shorts" / key
 
-    def run(sources, notes, target):
+    def run(sources, notes, target, chapter_locks):
         def update(**fields):
             with guard:
                 job.update(fields)
@@ -274,7 +282,7 @@ def install(app, downloads, lock):
                         raise InterruptedError
                     update(message="Rendering Short", percent=percent)
                 render(None, None, beats, target / "short.mp4", progress, size=VERTICAL, panel_image=crop,
-                       continuous_motion=False)
+                       continuous_motion=False, speed=SHORT_SPEED)
             temporary = target / "script.tmp"
             payload = short.model_dump()
             payload["chapters"] = {prefix: source[0].name for prefix, source in sources.items()}
@@ -283,36 +291,60 @@ def install(app, downloads, lock):
             update(message="Short saved")
         except InterruptedError:
             update(message="Stopped")
-        except (OSError, ValueError, RuntimeError) as error:
+        except OSError as error:
             logging.exception("Short generation failed")
-            update(error=str(error)[:500] or "Short generation failed. Check the Bliss terminal.")
+            message = ("Your Mac is out of storage space. Free some space and try the Short again."
+                       if error.errno == errno.ENOSPC else
+                       "Bliss could not read or save the Short's files. Check that the chapter folder is available, then retry.")
+            update(error=message)
+        except (ValueError, RuntimeError) as error:
+            logging.exception("Short generation failed")
+            update(error=str(error)[:500] or "Bliss could not finish the Short. Reconnect AI Studio and try again.")
         except Exception:
             logging.exception("Short generation failed")
             update(error="Short generation failed. Check the Bliss terminal.")
         finally:
-            lock.release()
+            lock.release_read(chapter_locks)
             with narration.state_lock:
                 narration.shorts_running = False
             update(running=False)
 
     @app.post("/api/shorts/start")
-    def start(selection: Selection, request: Request):
+    def start(body: StartRequest, request: Request):
         studio_bridge.local_request(request)
+        selection = Selection(series=body.series, chapter=body.chapter, end_chapter=body.end_chapter)
         try:
             sources, notes, target = target_for(selection)
         except (OSError, ValueError) as error:
             raise HTTPException(400, str(error)) from error
+        script_path = target / "script.json"
+        video_path = target / "short.mp4"
+        if not body.regenerate and script_path.is_file() and video_path.is_file():
+            try:
+                return {"started": False, "cached": json.loads(script_path.read_text(encoding="utf-8"))}
+            except (OSError, ValueError) as error:
+                raise HTTPException(500, "The saved Short could not be read. Choose Regenerate to replace it.") from error
         with narration.state_lock, guard:
             if job.get("running") or (narration.active and narration.active["running"]):
                 raise HTTPException(409, "Wait for the current AI Studio job to finish.")
             if not studio_bridge.connection_view()["connected"]:
                 raise HTTPException(409, "Connect AI Studio from Narration first.")
-            lock.acquire("creating a Short")
+            chapter_locks = lock.acquire_read(
+                "creating a Short",
+                [(folder.parent, folder.name) for folder, _, _ in sources.values()],
+            )
             narration.shorts_running = True
             stop.clear()
             job.clear()
             job.update(running=True, selection=selection.model_dump(), message="Finding a story")
-            Thread(target=run, args=(sources, notes, target), daemon=True).start()
+            try:
+                Thread(target=run, args=(sources, notes, target, chapter_locks), daemon=True).start()
+            except RuntimeError as error:
+                lock.release_read(chapter_locks)
+                narration.shorts_running = False
+                job.update(running=False, error="Bliss could not start the Short worker. Restart Bliss and try again.")
+                logging.exception("Could not start Short worker")
+                raise HTTPException(503, "Bliss could not start the Short worker. Restart Bliss and try again.") from error
         return {"started": True}
 
     @app.post("/api/shorts/stop")

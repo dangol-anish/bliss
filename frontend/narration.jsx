@@ -3,19 +3,17 @@ import { Button } from "./ui/button";
 import { Label } from "./ui/label";
 import { NativeSelect } from "./ui/native-select";
 import { toast } from "./notifications";
+import { apiRequest } from "./api.js";
 
 const selectStyle = "h-9 rounded-md border border-input bg-background pl-3 text-sm";
 
 async function request(path, body, signal) {
-  const response = await fetch(path, {
+  return apiRequest(path, {
     ...(body === undefined ? {} : {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     }),
     signal,
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Narration request failed.");
-  return data;
+  }, "Bliss could not complete the narration action. Check the AI Studio connection and try again.");
 }
 
 export function Narration() {

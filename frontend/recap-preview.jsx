@@ -3,28 +3,38 @@ import { Button } from "./ui/button";
 import { Label } from "./ui/label";
 import { NativeSelect } from "./ui/native-select";
 import { toast } from "./notifications";
+import { apiRequest } from "./api.js";
 
 const selectStyle = "h-9 rounded-md border border-input bg-background pl-3 text-sm";
+const previewJobKey = "bliss.preview.active";
 
 async function request(path, options) {
-  const response = await fetch(path, options);
-  const data = await response.json();
-  if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Preview request failed.");
-  return data;
+  return apiRequest(path, options, "Bliss could not finish the preview. Check the message below and try again.");
 }
 
 export function RecapPreview() {
   const params = new URLSearchParams(window.location.search);
+  const [restoredJob] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(previewJobKey) || "null");
+      if (saved?.series && saved?.chapter && saved?.progressId) return saved;
+      localStorage.removeItem(previewJobKey);
+      return null;
+    } catch {
+      localStorage.removeItem(previewJobKey);
+      return null;
+    }
+  });
   const [savedPreview, setSavedPreview] = useState(() => params.get("preview") ?? "");
   const [catalog, setCatalog] = useState([]);
-  const [series, setSeries] = useState(() => params.get("series") ?? "");
-  const [chapter, setChapter] = useState(() => params.get("chapter") ?? "");
-  const [endChapter, setEndChapter] = useState(() => params.get("end_chapter") ?? params.get("chapter") ?? "");
+  const [series, setSeries] = useState(() => restoredJob?.series ?? params.get("series") ?? "");
+  const [chapter, setChapter] = useState(() => restoredJob?.chapter ?? params.get("chapter") ?? "");
+  const [endChapter, setEndChapter] = useState(() => restoredJob?.endChapter ?? params.get("end_chapter") ?? params.get("chapter") ?? "");
   const [reload, setReload] = useState(0);
   const [details, setDetails] = useState(null);
   const [error, setError] = useState("");
-  const [progressId, setProgressId] = useState(null);
-  const [percent, setPercent] = useState(0);
+  const [progressId, setProgressId] = useState(() => restoredJob?.progressId ?? null);
+  const [percent, setPercent] = useState(() => restoredJob?.percent ?? 0);
 
   useEffect(() => {
     function refresh(event) {
@@ -55,16 +65,47 @@ export function RecapPreview() {
     if (!progressId) return;
     const controller = new AbortController();
     let timer;
+    let missingCount = 0;
+    let finished = false;
     async function poll() {
       try {
         const current = await request(`/api/preview/progress/${progressId}`, {
           signal: controller.signal, cache: "no-store",
         });
-        if (!controller.signal.aborted && Number.isInteger(current.percent)) setPercent(current.percent);
-      } catch {
-        // The render request reports failures separately.
+        if (!controller.signal.aborted && Number.isInteger(current.percent)) {
+          missingCount = 0;
+          setPercent(current.percent);
+          const saved = JSON.parse(localStorage.getItem(previewJobKey) || "null");
+          if (saved?.progressId === progressId) localStorage.setItem(previewJobKey, JSON.stringify({ ...saved, percent: current.percent }));
+        } else if (!controller.signal.aborted) {
+          const completed = await request(`/api/preview/chapter?${query}`, { signal: controller.signal, cache: "no-store" });
+          if (completed.ready) {
+            setDetails(completed);
+            setPercent(100);
+            setProgressId(null);
+            localStorage.removeItem(previewJobKey);
+            finished = true;
+            return;
+          }
+          missingCount += 1;
+          if (missingCount >= 20) {
+            setError("Preview stopped before it finished. Click Generate Preview to resume; completed chapters will be reused.");
+            setProgressId(null);
+            localStorage.removeItem(previewJobKey);
+            finished = true;
+            return;
+          }
+        }
+      } catch (pollError) {
+        if (controller.signal.aborted) return;
+        missingCount += 1;
+        if (missingCount >= 20) {
+          setError(`${pollError.message} Reload Preview to check whether the render finished.`);
+          setProgressId(null);
+          finished = true;
+        }
       } finally {
-        if (!controller.signal.aborted) timer = setTimeout(poll, 500);
+        if (!controller.signal.aborted && !finished) timer = setTimeout(poll, 500);
       }
     }
     poll();
@@ -72,6 +113,7 @@ export function RecapPreview() {
   }, [progressId]);
 
   function select(nextSeries, nextChapter, nextEnd = nextChapter) {
+    localStorage.removeItem(previewJobKey);
     if (savedPreview) {
       const url = new URL(window.location.href);
       for (const name of ["preview", "series", "chapter", "end_chapter"]) url.searchParams.delete(name);
@@ -90,14 +132,19 @@ export function RecapPreview() {
     setProgressId(id);
     setPercent(0);
     setError("");
+    localStorage.setItem(previewJobKey, JSON.stringify({
+      series, chapter, endChapter, progressId: id, percent: 0,
+    }));
     try {
       setDetails(await request("/api/preview/generate", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ series, chapter, end_chapter: endChapter, key: details.key, progress_id: id }),
       }));
       setPercent(100);
+      localStorage.removeItem(previewJobKey);
     } catch (err) {
       setError(err.message);
+      localStorage.removeItem(previewJobKey);
     } finally {
       setProgressId(null);
     }
@@ -151,7 +198,7 @@ export function RecapPreview() {
       {video && (
         <video key={video} src={video} controls playsInline preload="metadata"
           className="aspect-video max-h-[72dvh] w-full rounded-md bg-black"
-          onError={() => setError("The preview could not play. Reload Preview and try again.")} />
+          onError={() => setError("Bliss could not open this saved preview. Check the selected chapters and try generating it again; existing video files are kept.")} />
       )}
     </section>
   );

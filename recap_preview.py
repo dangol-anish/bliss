@@ -1,5 +1,6 @@
 """Generate and serve a narrated panel preview."""
 import asyncio
+import errno
 import json
 import logging
 import workflow_activity
@@ -7,10 +8,12 @@ from chapter_operations import ChapterOperations
 import re
 import shutil
 import subprocess
-from contextlib import ExitStack
+import sys
+from contextlib import ExitStack, contextmanager
 from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Lock
 from uuid import UUID
 
 from fastapi import HTTPException, Request
@@ -26,11 +29,82 @@ from studio_bridge import local_request
 VOICE = "en-US-SteffanNeural"
 SPEED = 1.2
 FPS = 30
-SIZE = (1280, 720)
+SIZE = (1920, 1080)
 BELL = Path(__file__).resolve().parent / "data" / "episode-one-bell.mp3"
 MOVES = ("left", "right", "in", "up", "out", "down", "right", "up", "left", "out", "down", "in")
 SLIDES = {"left": (-110, 0), "right": (110, 0), "up": (0, -65), "down": (0, 65)}
-RENDER_VERSION = 10
+RENDER_VERSION = 11
+LEGACY_SIZES = ((1280, 720),)
+LEGACY_RENDER_VERSIONS = (RENDER_VERSION, RENDER_VERSION - 1)
+_ACTIVE_CHILDREN = set()
+_ACTIVE_CHILDREN_LOCK = Lock()
+
+
+@contextmanager
+def registered_process(process):
+    with _ACTIVE_CHILDREN_LOCK:
+        _ACTIVE_CHILDREN.add(process)
+    try:
+        yield process
+    finally:
+        with _ACTIVE_CHILDREN_LOCK:
+            _ACTIVE_CHILDREN.discard(process)
+
+
+def run_child(command, *, check=False, timeout=None, capture_output=False, **options):
+    if capture_output:
+        options["stdout"] = subprocess.PIPE
+        options["stderr"] = subprocess.PIPE
+    process = subprocess.Popen(command, **options)
+    with registered_process(process):
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+            raise
+    result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+    if check and process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
+    return result
+
+
+def stop_active_processes():
+    """Stop FFmpeg children before the local server exits."""
+    with _ACTIVE_CHILDREN_LOCK:
+        processes = tuple(_ACTIVE_CHILDREN)
+    for process in processes:
+        if process.poll() is None:
+            try:
+                process.terminate()
+            except OSError:
+                continue
+    for process in processes:
+        if process.poll() is None:
+            try:
+                process.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+
+
+@lru_cache(maxsize=4)
+def video_encoder(size):
+    if sys.platform == "darwin":
+        try:
+            available = run_child(
+                ["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True,
+                timeout=10, check=False,
+            )
+            if available.returncode == 0 and "h264_videotoolbox" in available.stdout:
+                bitrate = "8M" if max(size) >= 1920 else "5M"
+                return ("-c:v", "h264_videotoolbox", "-profile:v", "high", "-b:v", bitrate,
+                        "-maxrate", bitrate, "-bufsize", "16M", "-prio_speed", "1")
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return ("-c:v", "libx264", "-preset", "veryfast", "-crf", "20")
 
 
 class PreviewRequest(BaseModel):
@@ -94,7 +168,7 @@ async def capture(script, target):
     return words
 
 
-def match_cues(script, cues, words):
+def match_cues(script, cues, words, speed=SPEED):
     # Compare letters and numbers so punctuation and contractions do not shift word offsets.
     characters = list(re.finditer(r"[^\W_]", script))
     spoken = [(char.lower(), time) for word, time in words for char in word if char.isalnum()]
@@ -107,13 +181,13 @@ def match_cues(script, cues, words):
             cursor += 1
         if cursor == len(characters):
             raise ValueError(f"Missing voiceover timing for {panel}.")
-        frame = round(spoken[cursor][1] / SPEED * FPS) if frames else 0
+        frame = round(spoken[cursor][1] / speed * FPS) if frames else 0
         frames.append((panel, max(frame, frames[-1][1] + 1) if frames else 0))
     return frames
 
 
-def audio_track(folder, script):
-    key = digest([VOICE, SPEED, script, 1])
+def audio_track(folder, script, speed=SPEED):
+    key = digest([VOICE, speed, script, 1])
     cache = folder / "audio" / key
     if not (cache / "voice.wav").is_file() or not (cache / "words.json").is_file():
         cache.parent.mkdir(parents=True, exist_ok=True)
@@ -121,8 +195,8 @@ def audio_track(folder, script):
             work = Path(temporary)
             raw = work / "raw.mp3"
             words = asyncio.run(capture_with_retry(script, raw))
-            subprocess.run(["ffmpeg", "-v", "error", "-i", str(raw), "-af", f"atempo={SPEED}",
-                            str(work / "voice.wav")], check=True, timeout=60)
+            run_child(["ffmpeg", "-v", "error", "-i", str(raw), "-af", f"atempo={speed}",
+                       str(work / "voice.wav")], check=True, timeout=60)
             raw.unlink()
             (work / "words.json").write_text(json.dumps(words))
             work.rename(cache)
@@ -203,15 +277,16 @@ def apply_watermark(canvas):
     canvas.paste(watermark, (width - watermark.width - 22, height - watermark.height - 18), watermark)
 
 
-def render(folder, source, beats, target, report, *, opening_bell=False, size=SIZE, panel_image=None, continuous_motion=True):
+def render(folder, source, beats, target, report, *, opening_bell=False, size=SIZE, panel_image=None,
+           continuous_motion=True, speed=SPEED):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise ValueError("Install FFmpeg to generate a preview.")
     if opening_bell and not BELL.is_file():
         raise ValueError("Copy episode-one-bell.mp3 into the Bliss data folder to render Episode 1.")
     script, cues = spoken_track(beats)
     report(5)
-    audio, words = audio_track(target.parent, script)
-    frames = match_cues(script, cues, words)
+    audio, words = audio_track(target.parent, script, speed)
+    frames = match_cues(script, cues, words, speed)
     duration = float(subprocess.check_output([
         "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
         "default=noprint_wrappers=1:nokey=1", str(audio)
@@ -230,15 +305,16 @@ def render(folder, source, beats, target, report, *, opening_bell=False, size=SI
                 "-map", "0:v", "-map", "[a]",
             ]
         with (work / "ffmpeg.log").open("w+") as errors:
-            with subprocess.Popen([
+            encoder = subprocess.Popen([
                 "ffmpeg", "-v", "error", "-nostdin",
                 "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", f"{size[0]}x{size[1]}",
                 "-framerate", str(FPS), "-i", "pipe:0", "-i", str(audio),
                 *sound_options,
-                "-t", str(duration), "-c:v", "libx264", "-preset", "veryfast",
-                "-crf", "20", "-g", str(FPS * 2), "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-movflags", "+faststart", "preview.mp4",
-            ], cwd=work, stdin=subprocess.PIPE, stderr=errors) as encoder, ExitStack() as stack:
+                "-t", str(duration), *video_encoder(size),
+                "-g", str(FPS * 2), "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-movflags", "+faststart", "-y", "preview.mp4",
+            ], cwd=work, stdin=subprocess.PIPE, stderr=errors)
+            with registered_process(encoder), ExitStack() as stack:
                 if panel_image is None:
                     strip, current = stack.enter_context(open_strip(folder, source, exact=True))
                     boxes = read_review(folder, current)
@@ -334,7 +410,7 @@ def join_previews(clips, target):
         (work / "chapters.ffconcat").write_text(
             "ffconcat version 1.0\n" + "".join(f"file {index}.mp4\n" for index in range(len(clips)))
         )
-        subprocess.run([
+        run_child([
             "ffmpeg", "-v", "error", "-nostdin", "-f", "concat", "-i", "chapters.ffconcat",
             "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", "-movflags", "+faststart", "preview.mp4",
         ], cwd=work, check=True, capture_output=True, text=True)
@@ -344,19 +420,33 @@ def join_previews(clips, target):
 def install(app, downloads, *, lock=None):
     if lock is None:
         lock = ChapterOperations()
+    render_guard = Lock()
     progress = None
     percent = 0
 
     def ready(series, chapter, *, first):
         selected = accepted_selection(downloads, series, chapter)
         manifest = json.loads((selected["directory"] / "manifest.json").read_text())
-        settings = [selected["key"], VOICE, SPEED, SIZE, FPS, RENDER_VERSION]
         episode_one = selected["number"] == 1
-        if episode_one and not first:
-            settings.append("no opening bell")
-        key = digest(settings)
         folder = selected["folder"]
-        target = folder / "Preview" / f"{key}.mp4"
+
+        def cached(size, render_version):
+            settings = [selected["key"], VOICE, SPEED, size, FPS, render_version]
+            if episode_one and not first:
+                settings.append("no opening bell")
+            key = digest(settings)
+            target = folder / "Preview" / f"{key}.mp4"
+            return key, target
+
+        key, target = cached(SIZE, RENDER_VERSION)
+        if not target.is_file() or target.stat().st_size == 0:
+            for old_size in LEGACY_SIZES:
+                for old_version in LEGACY_RENDER_VERSIONS:
+                    legacy_key, legacy_target = cached(old_size, old_version)
+                    if legacy_key != key and legacy_target.is_file() and legacy_target.stat().st_size:
+                        logging.info("Reusing existing %sx%s preview for %s %s",
+                                     *old_size, series, chapter)
+                        return selected, manifest["source"], legacy_key, legacy_target, first and episode_one
         return selected, manifest["source"], key, target, first and episode_one
 
     def prepare(series, chapter, end_chapter):
@@ -392,10 +482,19 @@ def install(app, downloads, *, lock=None):
     def generate(body: PreviewRequest, request: Request):
         nonlocal progress, percent
         local_request(request)
-        lock.acquire("rendering a preview")
+        if not render_guard.acquire(blocking=False):
+            raise HTTPException(409, "A preview is already rendering.")
+        chapter_locks = ()
         try:
             clips, key, target = prepare(body.series, body.chapter, body.end_chapter)
             if key != body.key:
+                raise HTTPException(409, "The selected chapters changed. Select them again.")
+            chapter_locks = lock.acquire_read(
+                "rendering a preview",
+                [(clip[0]["folder"].parent, clip[0]["folder"].name) for clip in clips],
+            )
+            clips, locked_key, target = prepare(body.series, body.chapter, body.end_chapter)
+            if locked_key != body.key or locked_key != key:
                 raise HTTPException(409, "The selected chapters changed. Select them again.")
             percent = 0
             progress = body.progress_id
@@ -421,12 +520,37 @@ def install(app, downloads, *, lock=None):
             raise HTTPException(400, str(exc)) from exc
         except ImportError as exc:
             raise HTTPException(503, "Run uv sync to install the voiceover dependency.") from exc
+        except HTTPException:
+            raise
+        except OSError as exc:
+            logging.exception("Could not read or write preview files")
+            if exc.errno == errno.ENOSPC:
+                raise HTTPException(507, "Your Mac is out of storage space. Free some space, then try the preview again.") from exc
+            raise HTTPException(500, "Bliss could not read or save the preview files. Check that the chapter folder is available, then retry.") from exc
+        except subprocess.TimeoutExpired as exc:
+            logging.exception("Preview tool timed out")
+            raise HTTPException(504, "The video tool took too long to respond. Try the preview again; completed chapter renders will be reused.") from exc
+        except subprocess.SubprocessError as exc:
+            logging.exception("Preview video tool failed")
+            raise HTTPException(502, "Bliss could not finish encoding the video. Check free storage and try again.") from exc
+        except RuntimeError as exc:
+            logging.exception("Preview rendering failed")
+            if "ffmpeg" in str(exc).casefold() or "encoder" in str(exc).casefold():
+                raise HTTPException(502, "Bliss could not finish encoding the video. Check free storage and try again.") from exc
+            raise HTTPException(502, "Bliss hit a problem while building the preview. Your chapter edits are safe; try again.") from exc
         except Exception as exc:
             logging.exception("Preview rendering failed")
-            raise HTTPException(502, "Could not generate the preview. Check the speech connection and try again.") from exc
+            if (isinstance(exc, TimeoutError) or exc.__class__.__module__.startswith(("aiohttp", "edge_tts"))
+                    or exc.__class__.__name__ in {"NoAudioReceived", "NoSpeechAudio"}):
+                message = "The free voice service did not return audio. Check your internet connection and try again in a few minutes."
+            else:
+                message = "Bliss hit an unexpected problem while building the preview. Your chapter edits are safe; retry, and contact support if it repeats."
+            raise HTTPException(502, message) from exc
         finally:
             progress = None
-            lock.release()
+            if chapter_locks:
+                lock.release_read(chapter_locks)
+            render_guard.release()
 
     @app.get("/api/preview/video/{key}")
     def preview_video(key: str, series: str, chapter: str, request: Request,

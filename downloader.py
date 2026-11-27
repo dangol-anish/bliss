@@ -342,10 +342,12 @@ def chapter_directory(directory: Path, identity: str, title: str, position: int)
     return target
 
 
-def download_series(url, start, end, root: Path, *, report_progress=None, cancellation=None):
+def download_series(url, start, end, root: Path, *, report_progress=None, cancellation=None,
+                    on_chapter_complete=None):
     cancellation = cancellation or DownloadCancellation()
     with download_files(cancellation) as created:
-        return _download_series(url, start, end, root, report_progress, cancellation, created)
+        return _download_series(url, start, end, root, report_progress, cancellation, created,
+                                on_chapter_complete)
 
 
 def download_batch(entries, root, *, report_progress, cancellation):
@@ -404,7 +406,8 @@ def download_pages(images, staging, hosts, referer, is_webtoon, cancellation, re
                 future.cancel()
 
 
-def _download_series(url, start, end, root, report_progress, cancellation, created):
+def _download_series(url, start, end, root, report_progress, cancellation, created,
+                     on_chapter_complete=None):
     cancellation.check()
     url = url.strip()
     if "://" not in url:
@@ -438,6 +441,8 @@ def _download_series(url, start, end, root, report_progress, cancellation, creat
             downloaded_chapters.append(target.name)
             completed += 1
             report()
+            if on_chapter_complete is not None:
+                on_chapter_complete(target, completed, total)
             continue
         try:
             with TemporaryDirectory(prefix=".chapter-", dir=directory) as temp:
@@ -454,4 +459,6 @@ def _download_series(url, start, end, root, report_progress, cancellation, creat
             raise DownloadError(f"{chapter.title or position}: {exc} ({completed} chapters already saved.)") from exc
         completed += 1
         report()
+        if on_chapter_complete is not None:
+            on_chapter_complete(target, completed, total)
     return {"chapters": completed, "folder": str(directory), "chapter_folders": downloaded_chapters}

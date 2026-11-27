@@ -3,6 +3,7 @@ import { batchRequest } from "./chapter-batch.js";
 import { ChapterSelect } from "./stitch.jsx";
 import { Button } from "./ui/button";
 import { toast } from "./notifications";
+import { apiRequest } from "./api.js";
 
 export function Shorts() {
   const [catalog, setCatalog] = useState([]);
@@ -42,7 +43,6 @@ export function Shorts() {
   }, []);
 
   useEffect(() => {
-    setResult(null);
     if (!chapter || pending) return;
     const controller = new AbortController();
     batchRequest(`/api/shorts/result?${query}`, undefined, controller.signal)
@@ -50,11 +50,19 @@ export function Shorts() {
     return () => controller.abort();
   }, [chapter, pending, query]);
 
-  async function start() {
+  async function start(regenerate = false) {
     setBusy(true);
     setError("");
     try {
-      await batchRequest("/api/shorts/start", { series, chapter, end_chapter: end || chapter });
+      const response = await batchRequest("/api/shorts/start", {
+        series, chapter, end_chapter: end || chapter, regenerate,
+      });
+      if (response.cached) {
+        setResult(response.cached);
+        setVersion(Date.now());
+        setJob({ running: false, message: "Loaded saved Short" });
+        return;
+      }
       setJob({ running: true, message: "Finding a story" });
       setVersion(Date.now());
     } catch (failure) {
@@ -70,14 +78,16 @@ export function Shorts() {
     <div className="flex flex-wrap items-end gap-2">
       <ChapterSelect id="short-series" label="Series" placeholder="Choose series"
         options={catalog.map(item => item.name)} value={series} disabled={pending}
-        onChange={event => { setSeries(event.target.value); setChapter(""); setEnd(""); setError(""); }} />
+        onChange={event => { setSeries(event.target.value); setChapter(""); setEnd(""); setResult(null); setError(""); }} />
       <ChapterSelect id="short-from" label="From" placeholder="Choose chapter"
         options={row?.chapters ?? []} value={chapter} disabled={pending || !series}
-        onChange={event => { setChapter(event.target.value); setEnd(""); setError(""); }} />
+        onChange={event => { setChapter(event.target.value); setEnd(""); setResult(null); setError(""); }} />
       <ChapterSelect id="short-to" label="To" placeholder={chapter || "Choose chapter"}
         options={range.slice(Math.max(0, range.indexOf(chapter)))} value={end} disabled={pending || !chapter}
-        onChange={event => { setEnd(event.target.value); setError(""); }} />
-      <Button onClick={start} disabled={!chapter || pending}>{result ? "Generate Again" : "Generate Short"}</Button>
+        onChange={event => { setEnd(event.target.value); setResult(null); setError(""); }} />
+      <Button onClick={() => start(!!result)} disabled={!chapter || pending}>
+        {result ? "Regenerate Short" : "Generate Short"}
+      </Button>
       {job.running && <Button variant="ghost" onClick={() => batchRequest("/api/shorts/stop", {})
         .catch(failure => toast.error(failure.message))}>Stop</Button>}
     </div>

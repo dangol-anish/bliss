@@ -1,10 +1,17 @@
 import logging
+import errno
+import os
+import signal
 import subprocess
-from threading import Lock
+from queue import Queue
+from threading import Lock, Thread
+from time import sleep
 from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -13,15 +20,18 @@ from chapter_operations import ChapterOperations
 from desktop import choose_backup_folder, open_folder
 import narration
 import workflow_activity
-from studio_bridge import local_request
+from studio_bridge import connection_view, local_request
 
 from downloader import DownloadCancellation, DownloadCancelled, DownloadError, download_batch, download_series
 from image_stitch import PAGE_WIDTH, stitch_chapter
 from narration import install as install_narration
 from panel_detection import detect_panels
 from panel_review import PREVIEW_ROWS, image_bytes, open_strip, read_review, save_review, stitched_series, latest_strip, strip_source
-from recap_preview import install as install_preview
+from recap_preview import install as install_preview, stop_active_processes
 from shorts import install as install_shorts
+import enzo_audio
+import gemini_handoff
+import short_video
 from renumber import chapter_folder, chapter_images, directories, downloaded_series, renumber_chapter
 
 
@@ -40,6 +50,30 @@ chapter_workflow_jobs = {}
 active_chapter_workflow: UUID | None = None
 panel_split_jobs = {}
 active_panel_split_job: UUID | None = None
+system_stop_lock = Lock()
+system_stop_started = False
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_error_handler(request: Request, exc: RequestValidationError):
+    fields = {str(error.get("loc", ("",))[-1]) for error in exc.errors()}
+    if "url" in fields:
+        message = "Enter a supported Webtoon or Weeb Central series link."
+    elif "entries" in fields:
+        message = "Add at least one manhwa with a chapter range before starting the queue."
+    elif "start" in fields or "end" in fields:
+        message = "Enter a valid chapter range. Positions start at 1, and To must be the same as or later than From."
+    elif "minimum" in fields or "maximum" in fields:
+        message = "Enter valid split heights; the minimum must be no greater than the maximum."
+    elif "series" in fields or "chapter" in fields:
+        message = "Choose the series and chapter again."
+    elif "progress_id" in fields:
+        message = "This job link is invalid or expired. Start the action again from Bliss."
+    elif "boxes" in fields or "source" in fields:
+        message = "The chapter data changed. Reopen the chapter and try again."
+    else:
+        message = "Bliss did not receive the required information. Reload the page and try again."
+    return JSONResponse(status_code=422, content={"detail": message})
 
 
 class DownloadEntry(BaseModel):
@@ -53,10 +87,14 @@ class DownloadRequest(DownloadEntry):
     progress_id: UUID | None = None
 
 
-class ChapterWorkflowRequest(DownloadEntry):
-    progress_id: UUID
+class ChapterWorkflowEntry(DownloadEntry):
     start: int = Field(ge=1)
     end: int = Field(ge=1)
+
+
+class ChapterWorkflowRequest(BaseModel):
+    progress_id: UUID
+    entries: list[ChapterWorkflowEntry] = Field(min_length=1)
 
 
 class BatchDownloadRequest(BaseModel):
@@ -126,8 +164,79 @@ def workflow_status(response: Response):
     return operations
 
 
+@app.get("/api/system/status")
+def system_status(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    operations = workflow_status(response)
+    connection = connection_view()
+    services = [
+        {"name": "Bliss background server", "state": "running",
+         "details": "Runs downloads, panel work, narration, previews, Shorts, and backups."},
+        {"name": "Mac keep-awake helper", "state": "launcher-managed",
+         "details": "Open Bliss starts caffeinate to keep the Mac awake; the display may sleep."},
+        {"name": "Narration browser connection",
+         "state": "connected" if connection["connected"] else "disconnected",
+         "details": "Bliss uses the paired browser extension for free AI Studio narration."},
+    ]
+    for operation in operations:
+        location = " · ".join(value for value in (operation.get("series"), operation.get("chapter")) if value)
+        services.append({"name": operation.get("label") or operation.get("stage") or "Bliss background work",
+                         "state": "running", "details": location or "An app task is active."})
+    return {"services": services, "active": operations, "stopping": system_stop_started}
+
+
+@app.post("/api/system/stop", status_code=202)
+def stop_bliss(request: Request):
+    global system_stop_started
+    local_request(request)
+    with system_stop_lock:
+        if system_stop_started:
+            return {"stopping": True, "message": "Bliss is already stopping."}
+        system_stop_started = True
+
+    def stop_server():
+        global active_download
+        try:
+            current = active_download
+            if current is not None:
+                current[1].cancel()
+            narration.cancel.set()
+            stop_shorts = getattr(app.state, "stop_shorts", None)
+            if stop_shorts is not None:
+                stop_shorts()
+            stop_active_processes()
+            try:
+                launcher = subprocess.run(
+                    ["/bin/launchctl", "remove", "local.bliss.server"],
+                    check=False, capture_output=True, text=True, timeout=5,
+                )
+                if launcher.returncode:
+                    logging.warning("Could not remove Bliss launch job: %s", launcher.stderr.strip())
+            except (OSError, subprocess.SubprocessError):
+                logging.warning("Could not remove Bliss launch job before shutdown", exc_info=True)
+            sleep(0.35)
+            os.kill(os.getpid(), signal.SIGTERM)
+            sleep(2)
+        except Exception:
+            logging.exception("Graceful Bliss shutdown failed; forcing shutdown")
+        finally:
+            os._exit(0)
+
+    try:
+        Thread(target=stop_server, name="bliss-system-stop", daemon=True).start()
+    except RuntimeError as exc:
+        system_stop_started = False
+        logging.exception("Could not start Bliss shutdown")
+        raise HTTPException(503, "Bliss could not start the stop process. Restart Bliss and try again.") from exc
+    return {"stopping": True, "message": "Bliss is stopping all work and closing its background server."}
+
+
 @app.post("/api/download/cancel/{progress_id}", status_code=204)
 def cancel_download(progress_id: UUID):
+    with chapter_workflow_lock:
+        job = chapter_workflow_jobs.get(progress_id)
+        if job and job.get("can_cancel_download") is False:
+            raise HTTPException(409, "This range has started chapter preparation and can no longer be cancelled safely.")
     download = active_download
     if download is None or download[0] != progress_id or not download[1].cancel():
         raise HTTPException(409, "This download is no longer running.")
@@ -138,6 +247,21 @@ def chapter_workflow_snapshot(progress_id):
     with chapter_workflow_lock:
         job = chapter_workflow_jobs.get(progress_id)
         return dict(job) if job else None
+
+
+def chapter_workflow_error(stage, error):
+    if isinstance(error, HTTPException):
+        detail = error.detail
+        return detail if isinstance(detail, str) else f"Bliss could not finish {stage}. Check the selected chapters and try again."
+    if isinstance(error, ValueError):
+        return str(error)
+    if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+        return "Your Mac is out of storage space. Free some space, then retry chapter preparation."
+    if isinstance(error, OSError):
+        return f"Bliss could not read or save files while {stage}. Check the chapter folder and available storage, then retry."
+    if isinstance(error, MemoryError):
+        return "Your Mac ran low on memory while preparing this chapter. Close other apps and retry."
+    return f"Bliss hit a problem while {stage}. Your downloaded pages are kept; retry this range, and contact support if it repeats."
 
 
 @app.get("/api/workflow/prepare/active")
@@ -160,19 +284,27 @@ def chapter_workflow_status(progress_id: UUID, response: Response):
 @app.post("/api/workflow/prepare", status_code=202)
 def start_chapter_workflow(request: ChapterWorkflowRequest, background_tasks: BackgroundTasks):
     global active_chapter_workflow
+    if any(entry.end < entry.start for entry in request.entries):
+        raise HTTPException(422, "For each manhwa, To must be the same as or later than From.")
     with chapter_workflow_lock:
         active = chapter_workflow_jobs.get(active_chapter_workflow)
         if active and active["status"] == "running":
             raise HTTPException(409, "Bliss is already preparing a chapter.")
         job = {
             "id": request.progress_id, "status": "running", "stage": "download",
-            "message": "Starting download", "series": None, "chapter": None,
-            "chapters": [], "steps": [
+            "message": "Starting download queue", "series": None, "chapter": None,
+            "chapters": [], "queue_index": 0, "queue_total": len(request.entries),
+            "queue": [
+                {"url": entry.url, "start": entry.start, "end": entry.end, "status": "pending", "series": None}
+                for entry in request.entries
+            ],
+            "results": [], "steps": [
                 {"key": "download", "label": "Download", "status": "running", "percent": 0},
                 {"key": "renumber", "label": "Renumber pages", "status": "pending", "percent": 0},
                 {"key": "stitch", "label": "Stitch chapter", "status": "pending", "percent": 0},
                 {"key": "detect", "label": "Detect panels", "status": "pending", "percent": 0},
             ],
+            "can_cancel_download": True,
             "error": None,
         }
         chapter_workflow_jobs[request.progress_id] = job
@@ -223,7 +355,12 @@ def run_download(progress_id, operation):
     except DownloadError as exc:
         raise HTTPException(502, str(exc)) from exc
     except OSError as exc:
-        raise HTTPException(500, "Could not save the downloaded chapters.") from exc
+        logging.exception("Could not save downloaded chapters")
+        if exc.errno == errno.ENOSPC:
+            message = "Your Mac is out of storage space. Free some space, then retry the download. Completed chapters are kept."
+        else:
+            message = "Bliss could not save a chapter. Check the downloads folder and available storage, then retry. Completed chapters are kept."
+        raise HTTPException(500, message) from exc
     finally:
         active_download = None
         chapter_operations.release_download()
@@ -293,7 +430,13 @@ def process_chapters(request, action, operation, *, progress_id=None):
             except ValueError as exc:
                 raise HTTPException(400, f"{folder.name}: {exc} ({len(results)} chapters finished.)") from exc
             except (OSError, RuntimeError) as exc:
-                raise HTTPException(500, f"Could not {operation} {folder.name}. {len(results)} chapters finished.") from exc
+                if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+                    message = "Your Mac is out of storage space. Free some space, then retry."
+                elif isinstance(exc, OSError):
+                    message = "Bliss could not read or write this chapter. Check the chapter folder and available storage, then retry."
+                else:
+                    message = "Bliss hit a problem while processing this chapter. Retry it; completed chapters are listed above."
+                raise HTTPException(500, f"{folder.name}: {message} {len(results)} chapters finished.") from exc
         return results
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -467,7 +610,15 @@ def panel_detect(request: PanelDetection):
         raise HTTPException(400, str(exc)) from exc
     except Exception as exc:
         logging.getLogger(__name__).exception("Panel detection failed")
-        raise HTTPException(500, "Could not detect panels in this chapter.") from exc
+        if isinstance(exc, MemoryError):
+            message = "Your Mac ran low on memory while detecting panels. Close other apps and retry this chapter."
+        elif isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+            message = "Your Mac is out of storage space. Free some space, then retry panel detection."
+        elif isinstance(exc, OSError):
+            message = "Bliss could not read the chapter artwork or detector files. Check that both are still available, then retry."
+        else:
+            message = "Panel detection stopped unexpectedly. Reopen the chapter and retry; saved edits are kept."
+        raise HTTPException(500, message) from exc
     finally:
         chapter_operations.release_detection()
 
@@ -475,9 +626,12 @@ def panel_detect(request: PanelDetection):
 @app.put("/api/panels/chapter", status_code=204)
 @workflow_activity.track("panels", "Saving panel review")
 def panel_save(request: PanelEdit):
-    chapter_operations.acquire("saving panel edits")
     try:
         folder = chapter_folder(DOWNLOADS, request.series, request.chapter)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    lock_key = chapter_operations.acquire_review("saving panel edits", folder.parent, folder.name)
+    try:
         with open_strip(folder, request.source) as (strip, source):
             if any(not (0 <= x1 < x2 <= PAGE_WIDTH and 0 <= y1 < y2 <= strip.height)
                    for x1, y1, x2, y2 in request.boxes):
@@ -491,7 +645,7 @@ def panel_save(request: PanelEdit):
         logging.getLogger(__name__).exception("Could not write panel review")
         raise HTTPException(500, "Could not save the panel review.") from exc
     finally:
-        chapter_operations.release()
+        chapter_operations.release_review(lock_key)
 
 
 @app.put("/api/panels/chapter/save-and-split", status_code=202)
@@ -539,9 +693,14 @@ class StripSplit(ChapterSelection):
 
 
 def process_split(request: StripSplit, *, save=False):
-    chapter_operations.acquire("saving split images" if save else "finding split points")
     try:
         folder = chapter_folder(DOWNLOADS, request.series, request.chapter)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    chapter_lock = chapter_operations.acquire_chapter(
+        "saving split images" if save else "finding split points", folder.parent, folder.name
+    )
+    try:
         with open_strip(folder, exact=True) as (strip, source):
             boxes = read_review(folder, source)
             if boxes is None:
@@ -556,9 +715,15 @@ def process_split(request: StripSplit, *, save=False):
         raise HTTPException(400, str(exc)) from exc
     except (OSError, RuntimeError) as exc:
         logging.getLogger(__name__).exception("Could not split the chapter strip")
-        raise HTTPException(500, "Could not split the chapter strip.") from exc
+        if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+            message = "Your Mac is out of storage space. Free some space, then save the split again."
+        elif isinstance(exc, OSError):
+            message = "Bliss could not read the strip or save the split images. Check the chapter folder, then retry."
+        else:
+            message = "Bliss hit a problem while creating the split images. Your panel edits are still saved; try again."
+        raise HTTPException(500, message) from exc
     finally:
-        chapter_operations.release()
+        chapter_operations.release_chapter(chapter_lock)
 
 
 @app.post("/api/split/preview")
@@ -587,9 +752,11 @@ def run_panel_split_job(progress_id, request):
         update_panel_split_job(progress_id, stage=stage, percent=int(percent), message=message)
 
     try:
-        chapter_operations.acquire("splitting saved panel edits")
+        folder = chapter_folder(DOWNLOADS, request.series, request.chapter)
+        chapter_lock = chapter_operations.acquire_chapter(
+            "splitting saved panel edits", folder.parent, folder.name
+        )
         try:
-            folder = chapter_folder(DOWNLOADS, request.series, request.chapter)
             with open_strip(folder, request.source, exact=True) as (strip, source):
                 boxes = read_review(folder, source)
                 if boxes is None:
@@ -605,12 +772,21 @@ def run_panel_split_job(progress_id, request):
                                        message=f"Writing {len(plan['sections'])} split images")
                 destination = save_split(folder, strip, boxes, plan, report_progress=report)
         finally:
-            chapter_operations.release()
+            chapter_operations.release_chapter(chapter_lock)
         update_panel_split_job(progress_id, status="complete", stage="complete", percent=100,
                                message=f"Saved {len(plan['sections'])} split images",
                                sections=len(plan["sections"]), folder=str(destination))
     except Exception as exc:
-        detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+        if isinstance(exc, HTTPException):
+            detail = exc.detail
+        elif isinstance(exc, ValueError):
+            detail = str(exc)
+        elif isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+            detail = "Your Mac is out of storage space. Free some space, then save the split again."
+        elif isinstance(exc, MemoryError):
+            detail = "Your Mac ran low on memory while creating the split. Close other apps and try again."
+        else:
+            detail = "Bliss could not finish splitting this chapter. Your saved panel edits are kept; try again."
         logging.getLogger(__name__).exception("Automatic panel splitting failed")
         update_panel_split_job(progress_id, status="failed", stage="failed",
                                message="Panel edits were saved, but splitting failed",
@@ -688,13 +864,18 @@ def run_backup(entries, request):
         raise HTTPException(400, str(exc)) from exc
     except OSError as exc:
         logging.exception("Could not archive the selected chapters")
-        raise HTTPException(500, "Could not finish moving the chapters. Check the destination and available space.") from exc
+        if exc.errno == errno.ENOSPC:
+            message = "Your Mac is out of storage space. Free some space, then check the Backup page before trying again."
+        else:
+            message = "Bliss could not finish the backup. Check the Backup page and destination folder before trying again."
+        raise HTTPException(500, message) from exc
     finally:
         chapter_operations.release()
 
 
 def update_chapter_workflow(progress_id, *, stage=None, percent=None, message=None,
-                            status=None, series=None, chapter=None, chapters=None, error=None):
+                            status=None, series=None, chapter=None, chapters=None, error=None,
+                            can_cancel_download=None, queue_index=None, queue=None, results=None):
     with chapter_workflow_lock:
         job = chapter_workflow_jobs.get(progress_id)
         if job is None:
@@ -709,6 +890,14 @@ def update_chapter_workflow(progress_id, *, stage=None, percent=None, message=No
             job["chapter"] = chapter
         if chapters is not None:
             job["chapters"] = chapters
+        if can_cancel_download is not None:
+            job["can_cancel_download"] = can_cancel_download
+        if queue_index is not None:
+            job["queue_index"] = queue_index
+        if queue is not None:
+            job["queue"] = queue
+        if results is not None:
+            job["results"] = results
         if error is not None:
             job["error"] = error
         if status is not None:
@@ -719,6 +908,19 @@ def update_chapter_workflow(progress_id, *, stage=None, percent=None, message=No
                 if step["key"] == current:
                     step["percent"] = max(0, min(100, int(percent)))
                     break
+
+
+def update_chapter_workflow_step(progress_id, key, percent):
+    with chapter_workflow_lock:
+        job = chapter_workflow_jobs.get(progress_id)
+        if job is None:
+            return
+        value = max(0, min(100, int(percent)))
+        for step in job["steps"]:
+            if step["key"] == key:
+                step["percent"] = value
+                step["status"] = "complete" if value == 100 else "running"
+                return
 
 
 def begin_chapter_workflow_step(progress_id, stage, message):
@@ -738,105 +940,213 @@ def begin_chapter_workflow_step(progress_id, stage, message):
 
 def run_chapter_workflow(request):
     progress_id = request.progress_id
-    try:
-        def download_operation(report, cancellation):
-            def report_download(percent):
-                report(percent)
-                update_chapter_workflow(progress_id, percent=percent,
-                                        message=f"Downloading chapters · {percent}%")
+    results = []
+    total_prepared = 0
+    queue_state = [dict(start=entry.start, end=entry.end, status="pending", series=None)
+                   for entry in request.entries]
 
-            return download_series(request.url, request.start, request.end, DOWNLOADS,
-                                   report_progress=report_download, cancellation=cancellation)
-
-        downloaded = run_download(progress_id, download_operation)
-        if downloaded.get("cancelled"):
-            update_chapter_workflow(progress_id, status="cancelled", message="Download cancelled")
-            with chapter_workflow_lock:
-                for step in chapter_workflow_jobs[progress_id]["steps"]:
-                    if step["status"] == "running":
-                        step["status"] = "cancelled"
-            return
-
-        series_folder = Path(downloaded["folder"]).resolve()
-        if not series_folder.is_relative_to(DOWNLOADS.resolve()):
-            raise ValueError("The downloaded series folder is outside Bliss downloads.")
-        series_name = series_folder.name
-        chapter_names = downloaded["chapter_folders"]
-        if not chapter_names:
-            raise ValueError("The download did not return any chapters to prepare.")
-        folders = [chapter_folder(DOWNLOADS, series_name, name) for name in chapter_names]
-        update_chapter_workflow(progress_id, series=series_name, chapters=chapter_names)
-
-        begin_chapter_workflow_step(progress_id, "renumber", "Renumbering pages")
-        renumber_results = []
-        chapter_operations.acquire("renumbering pages")
-        try:
-            for index, folder in enumerate(folders):
-                update_chapter_workflow(progress_id, chapter=folder.name,
-                                        message=f"Renumbering {folder.name} · {index + 1} of {len(folders)}")
-                renumber_results.append(renumber_chapter(folder))
-                update_chapter_workflow(progress_id, percent=100 * (index + 1) / len(folders))
-        finally:
-            chapter_operations.release()
-
-        begin_chapter_workflow_step(progress_id, "stitch", "Stitching chapters")
-        chapter_operations.acquire("stitching chapters")
-        try:
-            for index, folder in enumerate(folders):
-                update_chapter_workflow(progress_id, chapter=folder.name,
-                                        message=f"Stitching {folder.name} · {index + 1} of {len(folders)}")
-                if renumber_results[index]["renamed"] or latest_strip(folder) is None:
-                    def report_stitch(fraction, index=index):
-                        update_chapter_workflow(progress_id, percent=100 * (index + fraction) / len(folders))
-
-                    stitch_chapter(folder, report_progress=report_stitch)
-                update_chapter_workflow(progress_id, percent=100 * (index + 1) / len(folders))
-        finally:
-            chapter_operations.release()
-
-        begin_chapter_workflow_step(progress_id, "detect", "Detecting panels")
-        for index, folder in enumerate(folders):
-            update_chapter_workflow(progress_id, chapter=folder.name,
-                                    message=f"Detecting panels · {folder.name} · {index + 1} of {len(folders)}")
-            chapter_operations.acquire_detection(series_folder, folder.name)
-            try:
-                with open_strip(folder, exact=True) as (strip, source):
-                    prior = read_review(folder, source)
-                    if prior is None:
-                        def report_detection(percent, index=index):
-                            update_chapter_workflow(progress_id,
-                                                    percent=100 * (index + percent / 100) / len(folders))
-
-                        boxes = detect_panels(strip, ROOT / "models", report_detection)
-                        save_review(folder, source, boxes)
-            finally:
-                chapter_operations.release_detection()
-            update_chapter_workflow(progress_id, percent=100 * (index + 1) / len(folders))
-
-        begin_chapter_workflow_step(progress_id, "complete", "Chapter preparation complete")
-        update_chapter_workflow(progress_id, status="complete", message=(
-            f"Ready: {len(folders)} {('chapter' if len(folders) == 1 else 'chapters')} downloaded, stitched, and detected."
-        ))
-        with chapter_workflow_lock:
-            job = chapter_workflow_jobs[progress_id]
-            job["stage"] = "complete"
-            job["steps"][-1]["status"] = "complete"
-            job["steps"][-1]["percent"] = 100
-    except Exception as exc:
-        detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
-        message = detail or "Chapter preparation failed."
-        update_chapter_workflow(progress_id, status="failed", error=message,
-                                message=f"Stopped during {chapter_workflow_snapshot(progress_id)['stage']}")
+    for queue_index, entry in enumerate(request.entries, start=1):
+        chapter_total = entry.end - entry.start + 1
+        completed_chapters = Queue()
+        finished = object()
+        received = []
+        processed = []
+        preparation_errors = []
+        preparation_stage = ["renumber"]
+        queue_state[queue_index - 1] = {**queue_state[queue_index - 1], "status": "running"}
+        update_chapter_workflow(progress_id, stage="download", percent=0,
+                                queue_index=queue_index, queue=queue_state, chapters=[], chapter=None,
+                                can_cancel_download=True,
+                                message=f"Manhwa {queue_index} of {len(request.entries)} · starting download")
         with chapter_workflow_lock:
             job = chapter_workflow_jobs.get(progress_id)
             if job:
                 for step in job["steps"]:
-                    if step["key"] == job["stage"]:
-                        step["status"] = "failed"
-                        break
+                    step.update(status="pending", percent=0)
+                job["steps"][0]["status"] = "running"
+
+        def prepare_completed_chapters():
+            counts = {"renumber": 0, "stitch": 0, "detect": 0}
+            while True:
+                item = completed_chapters.get()
+                if item is finished:
+                    return
+                folder, index = item
+                try:
+                    folder = folder.resolve()
+                    if not folder.is_relative_to(DOWNLOADS.resolve()):
+                        raise ValueError("A downloaded chapter is outside Bliss downloads.")
+                    update_chapter_workflow(progress_id, series=folder.parent.name, chapter=folder.name,
+                                            stage="renumber", queue=queue_state,
+                                            message=(f"Manhwa {queue_index} of {len(request.entries)} · "
+                                                     f"{folder.parent.name} · renumbering {index} of {chapter_total}"))
+                    preparation_stage[0] = "renumber"
+                    chapter_lock = chapter_operations.acquire_downloaded_chapter(
+                        f"preparing {folder.name}", folder
+                    )
+                    try:
+                        renumbered = renumber_chapter(folder)
+                        counts["renumber"] += 1
+                        update_chapter_workflow_step(progress_id, "renumber", 100 * counts["renumber"] / chapter_total)
+
+                        update_chapter_workflow(progress_id, stage="stitch",
+                                                message=(f"Manhwa {queue_index} of {len(request.entries)} · "
+                                                         f"{folder.parent.name} · stitching {index} of {chapter_total}"))
+                        preparation_stage[0] = "stitch"
+                        if renumbered["renamed"] or latest_strip(folder) is None:
+                            def report_stitch(fraction, done=counts["stitch"]):
+                                update_chapter_workflow_step(
+                                    progress_id, "stitch", 100 * (done + fraction) / chapter_total
+                                )
+
+                            stitch_chapter(folder, report_progress=report_stitch)
+                        counts["stitch"] += 1
+                        update_chapter_workflow_step(progress_id, "stitch", 100 * counts["stitch"] / chapter_total)
+
+                        update_chapter_workflow(progress_id, stage="detect",
+                                                message=(f"Manhwa {queue_index} of {len(request.entries)} · "
+                                                         f"{folder.parent.name} · detecting panels {index} of {chapter_total}"))
+                        preparation_stage[0] = "detect"
+                        with open_strip(folder, exact=True) as (strip, source):
+                            prior = read_review(folder, source)
+                            if prior is None:
+                                def report_detection(percent, done=counts["detect"]):
+                                    update_chapter_workflow_step(
+                                        progress_id, "detect", 100 * (done + percent / 100) / chapter_total
+                                    )
+
+                                boxes = detect_panels(strip, ROOT / "models", report_detection)
+                                save_review(folder, source, boxes)
+                        counts["detect"] += 1
+                        update_chapter_workflow_step(progress_id, "detect", 100 * counts["detect"] / chapter_total)
+                        processed.append(folder.name)
+                    finally:
+                        chapter_operations.release_chapter(chapter_lock)
+                except Exception as exc:
+                    preparation_errors.append((exc, preparation_stage[0]))
+                    return
+
+        processor = Thread(target=prepare_completed_chapters, name="bliss-chapter-preparer", daemon=True)
+        try:
+            processor.start()
+        except RuntimeError as exc:
+            logging.exception("Could not start chapter preparation worker")
+            update_chapter_workflow(progress_id, status="failed",
+                                    error="Bliss could not start chapter preparation. Restart Bliss and try again.",
+                                    message="Could not start chapter preparation")
+            with chapter_workflow_lock:
+                job = chapter_workflow_jobs.get(progress_id)
+                if job:
+                    job["steps"][0]["status"] = "failed"
+            return
+
+        def download_operation(report, cancellation):
+            def report_download(percent):
+                report(percent)
+                update_chapter_workflow_step(progress_id, "download", percent)
+
+            def chapter_ready(folder, index, total):
+                if folder.name not in received:
+                    received.append(folder.name)
+                queue_state[queue_index - 1] = {
+                    **queue_state[queue_index - 1], "series": folder.parent.name,
+                    "chapters_received": len(received),
+                }
+                update_chapter_workflow(progress_id, series=folder.parent.name,
+                                        chapter=folder.name, chapters=list(received), queue=queue_state,
+                                        can_cancel_download=False,
+                                        message=(f"Manhwa {queue_index} of {len(request.entries)} · "
+                                                 f"{folder.parent.name} · downloaded {index} of {total}; preparing {folder.name}"))
+                completed_chapters.put((folder, index))
+
+            return download_series(entry.url, entry.start, entry.end, DOWNLOADS,
+                                   report_progress=report_download, cancellation=cancellation,
+                                   on_chapter_complete=chapter_ready)
+
+        downloaded = None
+        download_error = None
+        try:
+            downloaded = run_download(progress_id, download_operation)
+        except Exception as exc:
+            download_error = exc
+        finally:
+            if downloaded is not None and not downloaded.get("cancelled"):
+                update_chapter_workflow_step(progress_id, "download", 100)
+            completed_chapters.put(finished)
+            processor.join()
+
+        failure_stage = None
+        if preparation_errors:
+            failure, failure_stage = preparation_errors[0]
+        else:
+            failure = download_error
+            if download_error is not None:
+                failure_stage = "download"
+        if failure is not None:
+            snapshot = chapter_workflow_snapshot(progress_id) or {}
+            failed_stage = failure_stage or snapshot.get("stage", "download")
+            detail = chapter_workflow_error(failed_stage, failure)
+            queue_state[queue_index - 1] = {
+                **queue_state[queue_index - 1], "status": "failed", "chapters_prepared": len(processed),
+            }
+            update_chapter_workflow(progress_id, queue=queue_state, status="failed", error=detail,
+                                    message=f"Stopped during {failed_stage} for manhwa {queue_index} of {len(request.entries)}")
+            with chapter_workflow_lock:
+                job = chapter_workflow_jobs.get(progress_id)
+                if job:
+                    for step in job["steps"]:
+                        if step["key"] == failed_stage:
+                            step["status"] = "failed"
+                            break
+            return
+        if downloaded and downloaded.get("cancelled"):
+            queue_state[queue_index - 1] = {**queue_state[queue_index - 1], "status": "cancelled",
+                                            "chapters_prepared": len(processed)}
+            update_chapter_workflow(progress_id, queue=queue_state, status="cancelled",
+                                    message=f"Download cancelled during manhwa {queue_index} of {len(request.entries)}")
+            with chapter_workflow_lock:
+                job = chapter_workflow_jobs.get(progress_id)
+                if job:
+                    for step in job["steps"]:
+                        if step["status"] == "running":
+                            step["status"] = "cancelled"
+            return
+        if len(processed) != chapter_total:
+            queue_state[queue_index - 1] = {**queue_state[queue_index - 1], "status": "failed",
+                                            "chapters_prepared": len(processed)}
+            update_chapter_workflow(progress_id, queue=queue_state, status="failed",
+                                    error=f"Only {len(processed)} of {chapter_total} chapters were prepared.",
+                                    message=f"Preparation stopped for manhwa {queue_index} of {len(request.entries)}")
+            return
+
+        series_name = received and queue_state[queue_index - 1].get("series")
+        results.append({"series": series_name, "chapters": list(received), "first_chapter": received[0]})
+        total_prepared += len(processed)
+        queue_state[queue_index - 1] = {**queue_state[queue_index - 1], "status": "complete",
+                                        "chapters_prepared": len(processed)}
+        update_chapter_workflow(progress_id, queue=queue_state, results=list(results),
+                                chapters=list(received), can_cancel_download=False,
+                                message=f"Finished {series_name} · {queue_index} of {len(request.entries)} manhwa complete")
+
+    total_chapters = sum(entry.end - entry.start + 1 for entry in request.entries)
+    update_chapter_workflow(progress_id, stage="complete", percent=100, status="complete",
+                            results=results,
+                            message=(f"Ready: {len(results)} manhwa and {total_prepared} chapters "
+                                     f"downloaded, stitched, and detected ({total_chapters} chapters requested)."))
+    with chapter_workflow_lock:
+        job = chapter_workflow_jobs.get(progress_id)
+        if job:
+            job["stage"] = "complete"
+            job["can_cancel_download"] = False
+            for step in job["steps"]:
+                step["status"] = "complete"
+                step["percent"] = 100
 
 
 install_narration(app, DOWNLOADS)
 install_preview(app, DOWNLOADS, lock=chapter_operations)
 install_shorts(app, DOWNLOADS, lock=chapter_operations)
+gemini_handoff.install(app, DOWNLOADS)
+app.include_router(enzo_audio.router)
+short_video.install(app, DOWNLOADS, lock=chapter_operations)
 app.mount("/", StaticFiles(directory=ROOT / "frontend", html=True))

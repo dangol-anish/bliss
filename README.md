@@ -62,10 +62,10 @@ Select a chapter and choose **Start Narration** to send its saved images to AI S
 
 ### Preview
 
-Install FFmpeg (including ffprobe), then open **Preview** and select a chapter with a saved narration checkpoint. **Generate Preview** uses Edge TTS online for Steffan at 1.2× and saves the voiceover and word timings locally for reuse. Play the resulting MP4 in Bliss or choose **Download** to save a copy.
+Install FFmpeg (including ffprobe), then open **Preview** and select a chapter with a saved narration checkpoint. **Generate Preview** uses Edge TTS online for Steffan at 1.2× and saves the voiceover and word timings locally for reuse. Landscape previews render at 1920×1080; Shorts render at 1080×1920. On macOS, FFmpeg uses VideoToolbox H.264 when available, with a software encoder fallback. Play the resulting MP4 in Bliss or choose **Download** to save a copy.
 
 Episode 1 opens with [Bell Notification by ALEXIS_GAMING_CAM](https://pixabay.com/sound-effects/film-special-effects-bell-notification-337658/), under the Pixabay Content License. Save it locally as `data/episode-one-bell.mp3`. When moving Bliss to another computer, copy this file into that checkout's `data` folder.
 
 ## Shorts
 
-Once narration is saved, open **Shorts**, choose a series and chapter range, and click **Generate Short**. Connect the Bliss Narration extension to AI Studio first. Gemini picks one story from the saved narration and writes it against the selected panel crops. Bliss validates the cut cues and renders a 9:16 preview with Steffan at 1.2×. Review the script and cues in Bliss, then use **Download** to save the MP4.
+Once narration is saved, open **Shorts**, choose a series and chapter range, and click **Generate Short**. Connect the Bliss Narration extension to AI Studio first. Gemini picks one story from the saved narration and writes it against the selected panel crops. Bliss targets 100–120 spoken words (about 45–50 seconds) and renders the 9:16 preview with Steffan at 1.1×. Existing Shorts are reused; click **Regenerate Short** to replace one. Review the script and cues in Bliss, then use **Download** to save the MP4.

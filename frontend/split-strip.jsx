@@ -4,6 +4,7 @@ import { Input, fieldControlClass } from "./ui/input";
 import { Label } from "./ui/label";
 import { NativeSelect } from "./ui/native-select";
 import { toast } from "./notifications";
+import { apiRequest } from "./api.js";
 
 export function SplitStrip() {
   const [catalog, setCatalog] = useState([]);
@@ -18,11 +19,7 @@ export function SplitStrip() {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/split/series", { signal: controller.signal })
-      .then(response => {
-        if (!response.ok) throw new Error("Could not load stitched chapters.");
-        return response.json();
-      })
+    apiRequest("/api/split/series", { signal: controller.signal, cache: "no-store" }, "Could not load stitched chapters.")
       .then(setCatalog)
       .catch(error => { if (!controller.signal.aborted) toast.error(error.message); });
     return () => controller.abort();
@@ -32,13 +29,12 @@ export function SplitStrip() {
     setBusy(action);
     if (action === "preview") setPlan(null);
     try {
-      const response = await fetch(`/api/split/${action}`, {
+      const result = await apiRequest(`/api/split/${action}`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ series, chapter, minimum: Number(minimum), maximum: Number(maximum),
           preview_id: action === "save" ? plan.id : null }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Check the chapter and heights.");
+      }, "Check the selected chapter and split heights, then try again.");
+      if (!result) return;
       setPlan(result);
       if (action === "preview") viewport.current?.scrollTo(0, 0);
       if (action === "save") toast.success(`Saved ${result.sections.length} images`);
@@ -51,11 +47,10 @@ export function SplitStrip() {
 
   async function openFolder() {
     try {
-      const response = await fetch("/api/split/open-folder", {
+      await apiRequest("/api/split/open-folder", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ series, chapter, revision: plan.id.slice(0, 16) }),
-      });
-      if (!response.ok) throw new Error("Could not open the split image folder.");
+      }, "Could not open the split image folder.");
     } catch (error) {
       toast.error(error.message);
     }
