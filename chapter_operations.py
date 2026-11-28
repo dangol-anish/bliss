@@ -11,7 +11,6 @@ class ChapterOperations:
         self._exclusive = None
         self._downloading = False
         self._download_series = set()
-        self._detection = None
         self._chapter_writers = {}
         self._review_writers = {}
         self._chapter_readers = {}
@@ -71,11 +70,10 @@ class ChapterOperations:
             if self._exclusive:
                 raise HTTPException(409, f"Cannot start {description} while Bliss is {self._exclusive}.")
             for key in keys:
-                if key[0] in {str(Path(folder).resolve()) for folder in self._download_series}:
+                if key[0] in self._download_series:
                     raise HTTPException(409, f"Cannot start {description} while Bliss is downloading this series.")
-                blocker = self._chapter_blocker(key, allow_review_writer=True)
-                if blocker:
-                    raise HTTPException(409, f"Cannot start {description} while {blocker}.")
+                if key in self._chapter_writers:
+                    raise HTTPException(409, f"Cannot start {description} while Bliss is {self._chapter_writers[key]}.")
             for key in keys:
                 self._chapter_readers[key] = self._chapter_readers.get(key, 0) + 1
         return keys
@@ -104,8 +102,6 @@ class ChapterOperations:
     def reserve_download_series(self, folder):
         series_key = str(Path(folder).resolve())
         with self._lock:
-            if self._detection and str(Path(self._detection[0]).resolve()) == series_key:
-                raise HTTPException(409, f"Cannot download {folder.name} while {self._detection_label()}.")
             for locks, label in (
                 (self._chapter_writers, "chapter processing"),
                 (self._review_writers, "saving panel edits"),
@@ -113,42 +109,17 @@ class ChapterOperations:
             ):
                 if any(key[0] == series_key for key in locks):
                     raise HTTPException(409, f"Cannot download {folder.name} while Bliss is {label} for this series.")
-            self._download_series.add(Path(series_key))
+            self._download_series.add(series_key)
 
     def release_download(self):
         with self._lock:
             self._download_series.clear()
             self._downloading = False
 
-    def acquire_detection(self, folder, chapter):
-        key = self._key(folder, chapter)
-        with self._lock:
-            if self._exclusive:
-                raise HTTPException(409, f"Cannot detect panels while Bliss is {self._exclusive}.")
-            if self._detection:
-                raise HTTPException(409, f"Cannot detect panels while {self._detection_label()}.")
-            if self._downloading and folder in self._download_series:
-                raise HTTPException(409, f"Cannot detect panels while Bliss is downloading {folder.name}.")
-            blocker = self._chapter_blocker(key)
-            if blocker:
-                raise HTTPException(409, f"Cannot detect panels while {blocker}.")
-            self._chapter_writers[key] = f"detecting panels for {folder.name}, {chapter}"
-            self._detection = (folder, chapter, key)
-
-    def release_detection(self):
-        with self._lock:
-            if self._detection:
-                self._chapter_writers.pop(self._detection[2], None)
-            self._detection = None
-
-    def _detection_label(self):
-        folder, chapter, _ = self._detection
-        return f"Bliss is detecting panels for {folder.name}, {chapter}"
-
-    def _chapter_blocker(self, key, *, allow_review_writer=False):
+    def _chapter_blocker(self, key):
         if key in self._chapter_writers:
             return f"Bliss is {self._chapter_writers[key]}"
-        if not allow_review_writer and key in self._review_writers:
+        if key in self._review_writers:
             return f"Bliss is {self._review_writers[key]}"
         if self._chapter_readers.get(key):
             return "Bliss is rendering a preview of this chapter"
@@ -157,8 +128,6 @@ class ChapterOperations:
     def _blocker(self):
         if self._exclusive:
             return f"Bliss is {self._exclusive}"
-        if self._detection:
-            return self._detection_label()
         if self._downloading:
             return "Bliss is downloading chapters"
         if self._chapter_writers:

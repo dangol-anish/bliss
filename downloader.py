@@ -350,21 +350,6 @@ def download_series(url, start, end, root: Path, *, report_progress=None, cancel
                                 on_chapter_complete)
 
 
-def download_batch(entries, root, *, report_progress, cancellation):
-    results = []
-    with download_files(cancellation) as created:
-        for index, entry in enumerate(entries):
-            def report(percent):
-                report_progress((100 * index + percent) // len(entries))
-
-            try:
-                result = _download_series(entry.url, entry.start, entry.end, root, report, cancellation, created)
-            except (DownloadError, ValueError) as exc:
-                raise type(exc)(f"Series {index + 1}: {exc}") from exc
-            results.append(result)
-    return results
-
-
 def download_pages(images, staging, hosts, referer, is_webtoon, cancellation, report):
     def download_page(number, url):
         cancellation.check()

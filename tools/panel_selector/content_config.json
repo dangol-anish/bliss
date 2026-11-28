@@ -1,0 +1,1 @@
+{"edge_px":12,"edge_fraction":0.03,"white":233,"black":22,"local_range":16,"kernel":3,"excess_background":0.90,"shortfall_foreground":0.05,"frame_dark":65,"frame_fraction":0.40,"frame_min":24,"frame_contrast":50,"snap_limit":64,"feature_alignment":5,"boost_rounds":45,"learning_rate":0.12,"min_leaf":18,"seed":42}

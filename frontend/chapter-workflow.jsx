@@ -211,9 +211,9 @@ export function ChapterWorkflow() {
         {job.error && <p role="alert" className="text-sm text-red-300">{job.error}</p>}
         {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
         {job.results?.length > 0 && <div className="grid justify-items-start gap-2">
-          {job.results.map(result => {
+          {job.results.map((result, index) => {
             const panelsUrl = `/?${new URLSearchParams({ series: result.series, chapter: result.first_chapter })}#panels`;
-            return <Button key={result.series} asChild variant="outline">
+            return <Button key={index} asChild variant="outline">
               <a href={panelsUrl}>Open {result.series} · {result.first_chapter} in Panels</a>
             </Button>;
           })}

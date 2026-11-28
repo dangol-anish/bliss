@@ -171,20 +171,6 @@
     }
     return byteRate>0&&dataSize>0?dataSize/byteRate:0;
   }
-  async function audioBufferFrom(source){
-    const embedded=source.match(/^data:audio\/(?:wav|wave);base64,([\s\S]+)$/i);
-    if(embedded){
-      const raw=atob(embedded[1]),bytes=new Uint8Array(raw.length);
-      for(let offset=0;offset<raw.length;offset+=0x8000){
-        const end=Math.min(raw.length,offset+0x8000);
-        for(let index=offset;index<end;index++)bytes[index]=raw.charCodeAt(index);
-      }
-      return bytes.buffer;
-    }
-    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
-    try{const response=await fetch(source,{signal:controller.signal});if(!response.ok)fail('The generated audio could not be read from the speech preview.');return await response.arrayBuffer();}
-    finally{clearTimeout(timer);}
-  }
   function readDownloadButton(){
     return new Promise(resolve=>{
       const id=crypto.randomUUID();
@@ -210,7 +196,6 @@
       // AI Studio exposes a short streaming preview before the final render.
       // Do not capture until its Run control is back (generation finished).
       const generationComplete=!!findRun();
-      const media=queryOpenShadowTrees('audio').filter(e=>e.currentSrc||e.src).sort((a,b)=>b.duration-a.duration);
       const hasDownloadButton=generationComplete && nodes(buttons, (text,e) =>
         !e.disabled && e.getAttribute('aria-disabled') !== 'true' &&
         [text,e.title,e.getAttribute('aria-label')].some(value=>/^Download(?: audio| WAV)?$/i.test(normalized(value))))[0];
@@ -244,8 +229,6 @@
   }
   let minimumAudioDuration=5;
   let baselineAudio=new Map();
-  let baselineDownloads=new Set();
-  let rejectedAudioSources=new Set();
   chrome.runtime.onMessage.addListener((message,sender,reply)=>{
     if(sender.id!==chrome.runtime.id||message.type!=='enzo-audio-command')return;
     if(message.action==='ping'){reply({ready:true,documentId,protocol:1});return;}
@@ -273,9 +256,7 @@
         reportProgress('submitting_audio');
         await dismissEnzoPicker();
         const run=findRun();if(!run)fail('Google AI Studio has not enabled speech generation. Nothing was submitted.');
-        rejectedAudioSources=new Set();
         baselineAudio=new Map(queryOpenShadowTrees('audio').map(e=>[e.currentSrc||e.src,Number.isFinite(e.duration)?e.duration:0]).filter(([src])=>src));
-        baselineDownloads=new Set(nodes('a[download]',(text,e)=>/\.(?:wav|wave)$/i.test(e.download||e.href||text)).map(e=>e.href));
         window.postMessage({type:"bliss-enzo-start"},location.origin);
         run.click();
         try{

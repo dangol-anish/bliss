@@ -20,7 +20,7 @@ On Windows, run the setup commands in PowerShell and make sure both `ffmpeg` and
 uv run --locked uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-Open [Bliss](http://127.0.0.1:8000/) in your browser. Paste a series link and optionally enter the first and last chapter positions to download, counting from 1. Blank positions select the first or last available chapter. Images are saved under `data/downloads/` in numbered reading order within each chapter folder.
+Open [Bliss](http://127.0.0.1:8000/) in your browser. In **Download & Prepare**, paste a series link and enter the first and last chapter positions, counting from 1. Images are saved under `data/downloads/` in numbered reading order within each chapter folder.
 
 Use `npm run dev:css` to rebuild CSS as you edit the frontend. The frontend uses shadcn/ui components, Tailwind, and JavaScript for the downloader. Run `npm run build:js` after editing frontend scripts or components. The backend uses FastAPI and Uvicorn.
 
@@ -52,7 +52,7 @@ uv run --no-sync uvicorn main:app --host 127.0.0.1 --port 8000
 
 Use the no-sync launch command after installing the CUDA wheels so the locked setup does not replace them.
 
-After stitching, open **Panels**, choose a series and chapter, and click **Detect Panels**. Click a box, drag it or any handle to adjust it, and use **Delete** or **Undo** as needed. Save Edits keeps the reviewed geometry with the stitched chapter. Panel IDs follow top-to-bottom reading order with left-to-right ordering for boxes at the same height.
+Run **Download & Prepare** to stitch chapters and detect panels. Open a prepared chapter in **Panels**, adjust its boxes, and choose **Save & Split** to save the review and make split images available to Narration. Panel IDs follow top-to-bottom reading order with left-to-right ordering for boxes at the same height.
 
 ## Narration
 
@@ -62,10 +62,10 @@ Select a chapter and choose **Start Narration** to send its saved images to AI S
 
 ### Preview
 
-Install FFmpeg (including ffprobe), then open **Preview** and select a chapter with a saved narration checkpoint. **Generate Preview** uses Edge TTS online for Steffan at 1.2× and saves the voiceover and word timings locally for reuse. Landscape previews render at 1920×1080; Shorts render at 1080×1920. On macOS, FFmpeg uses VideoToolbox H.264 when available, with a software encoder fallback. Play the resulting MP4 in Bliss or choose **Download** to save a copy.
+Install FFmpeg (including ffprobe), then open **Preview** and select a chapter with a saved narration checkpoint. **Generate Preview** uses Edge TTS online for Steffan at 1.2× and saves the voiceover and word timings locally for reuse. Landscape previews render at 1920×1080. On macOS, FFmpeg uses VideoToolbox H.264 when available, with a software encoder fallback. Play the resulting MP4 in Bliss or choose **Download** to save a copy.
 
 Episode 1 opens with [Bell Notification by ALEXIS_GAMING_CAM](https://pixabay.com/sound-effects/film-special-effects-bell-notification-337658/), under the Pixabay Content License. Save it locally as `data/episode-one-bell.mp3`. When moving Bliss to another computer, copy this file into that checkout's `data` folder.
 
 ## Shorts
 
-Once narration is saved, open **Shorts**, choose a series and chapter range, and click **Generate Short**. Connect the Bliss Narration extension to AI Studio first. Gemini picks one story from the saved narration and writes it against the selected panel crops. Bliss targets 100–120 spoken words (about 45–50 seconds) and renders the 9:16 preview with Steffan at 1.1×. Existing Shorts are reused; click **Regenerate Short** to replace one. Review the script and cues in Bliss, then use **Download** to save the MP4.
+In **Shorts**, use **Gemini Handoff** to prepare and validate a script and panel selection. Use **Enzo Audio** to generate or select its voiceover, then use **Short Video** to render and download the vertical MP4.

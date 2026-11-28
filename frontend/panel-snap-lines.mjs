@@ -47,16 +47,6 @@ export function gutterBoundedGap(y, gutters, height) {
   return after - before >= 2 ? [before, after] : null;
 }
 
-export function buildSnapLines({ gutters = [], frames = [], text = [], neighbors = [], candidates = [] }) {
-  const lines = new Set();
-  gutters.forEach(row => { lines.add(row.top); lines.add(row.bottom); });
-  frames.forEach(line => lines.add(line.position));
-  text.forEach(box => { lines.add(box[1]); lines.add(box[3]); });
-  neighbors.forEach(box => { lines.add(box[1]); lines.add(box[3]); });
-  candidates.forEach(box => { lines.add(box[1]); lines.add(box[3]); });
-  return [...lines].filter(Number.isFinite).sort((a, b) => a - b);
-}
-
 export function jumpEdge(box, edge, direction, lines, min = 0, max = Infinity) {
   const index = ({ w: 0, n: 1, e: 2, s: 3 })[edge];
   if (index === undefined) return box;
@@ -71,32 +61,4 @@ export function jumpEdge(box, edge, direction, lines, min = 0, max = Infinity) {
   if ((edge === "w" && next >= box[2]) || (edge === "e" && next <= box[0])
     || (edge === "n" && next >= box[3]) || (edge === "s" && next <= box[1])) return box;
   return result;
-}
-
-export function clickGrab(state, point, box, edge) {
-  if (!state) return { phase: "grabbed", origin: point, box: [...box], edge };
-  if (state.phase === "grabbed") return { phase: "idle", committed: true, box: state.preview ?? state.box };
-  return { phase: "grabbed", origin: point, box: [...box], edge };
-}
-
-export function moveGrab(state, point, snap = [], disableSnap = false) {
-  if (!state || state.phase !== "grabbed") return state;
-  const dx = point.x - state.origin.x;
-  const dy = point.y - state.origin.y;
-  const index = ({ w: 0, n: 1, e: 2, s: 3 })[state.edge];
-  if (index === undefined) return { ...state, preview: state.box.map((value, i) => value + (i % 2 ? dy : dx)) };
-  let value = state.box[index] + (index % 2 ? dy : dx);
-  if (!disableSnap) {
-    const nearest = snap.length
-      ? snap.reduce((best, candidate) => Math.abs(candidate - value) < Math.abs(best - value) ? candidate : best, snap[0])
-      : value;
-    if (Math.abs(nearest - value) <= 40) value = nearest;
-  }
-  const preview = [...state.box];
-  preview[index] = value;
-  return { ...state, preview };
-}
-
-export function serializeBoxes(rows) {
-  return rows.map(row => row.box);
 }

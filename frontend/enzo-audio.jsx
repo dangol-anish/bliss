@@ -4,18 +4,16 @@ import { Label } from "./ui/label";
 import { NativeSelect } from "./ui/native-select";
 import { fieldControlClass } from "./ui/input";
 import { toast } from "./notifications.js";
+import { apiRequest } from "./api.js";
 
 const draftKey = "bliss.geminiHandoff.draft.v2";
 const speechPlayground = "https://aistudio.google.com/generate-speech?model=gemini-3.8-flash-tts";
 
-async function request(path, body, method) {
-  const response = await fetch(path, body === undefined && !method ? { cache: "no-store" } : {
+function request(path, body, method) {
+  return apiRequest(path, body === undefined && !method ? { cache: "no-store" } : {
     method: method || "POST", headers: { "Content-Type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  const value = await response.json();
-  if (!response.ok) throw new Error(typeof value.detail === "string" ? value.detail : "Enzo Audio request failed.");
-  return value;
+  }, "Bliss could not complete the Enzo Audio request.");
 }
 
 function readValidatedShorts() {

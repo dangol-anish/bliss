@@ -3,15 +3,13 @@ import { Button } from "./ui/button";
 import { Label } from "./ui/label";
 import { NativeSelect } from "./ui/native-select";
 import { toast } from "./notifications.js";
+import { apiRequest } from "./api.js";
 
 const draftKey = "bliss.geminiHandoff.draft.v2";
 const fieldClass = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm";
 
-async function request(path, options = {}) {
-  const response = await fetch(path, options);
-  const value = await response.json();
-  if (!response.ok) throw new Error(typeof value.detail === "string" ? value.detail : "Short video request failed.");
-  return value;
+function request(path, options = {}) {
+  return apiRequest(path, options, "Bliss could not complete the Short video request.");
 }
 
 function readShorts() {
@@ -64,6 +62,12 @@ export function ShortVideo({ active }) {
       setShorts(readShorts());
       refresh();
     }
+    if (!active) return;
+    function refreshCompleted(event) {
+      if (event.detail === "short-video") refresh();
+    }
+    window.addEventListener("bliss-batch-complete", refreshCompleted);
+    return () => window.removeEventListener("bliss-batch-complete", refreshCompleted);
   }, [active]);
 
   const matches = useMemo(() => audioFiles.flatMap(audio => {

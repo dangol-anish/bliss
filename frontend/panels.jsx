@@ -1,6 +1,5 @@
 import { adjust, centeredBox, clamp, nextPanel, touchesStripBoundary } from "./panel-keyboard.mjs";
 import { gutterBoundedGap, jumpEdge, scanTileGutters } from "./panel-snap-lines.mjs";
-import { ChapterBatch } from "./chapter-batch.jsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "./ui/button";
 import { Label } from "./ui/label";
@@ -10,7 +9,6 @@ import { apiFetch } from "./api.js";
 
 const emptyBoxes = [];
 const keyboardSetting = "bliss.panels.fastEdit";
-const edgeLabels = { move: "Whole box", w: "Left edge", n: "Top edge", e: "Right edge", s: "Bottom edge" };
 function cursorMode(edge) {
   if (edge === "n" || edge === "s") return "vertical";
   if (edge === "w" || edge === "e") return "horizontal";
@@ -29,24 +27,6 @@ function nearestDarkBoundary(start, size, isDark, radius = 48, minimumRun = 8) {
   if (right + 1 < size && !isDark(right + 1)) edges.push(right + 1);
   return edges.length ? edges.reduce((best, edge) => Math.abs(edge - start) < Math.abs(best - start) ? edge : best) : null;
 }
-const shortcuts = [
-  ["W", "Next box"],
-  ["2", "Previous box"],
-  ["Z", "Delete selected box"],
-  ["X", "Next suspicious box"],
-  ["G", "Next uncovered gap"],
-  ["Arrows / Shift + arrows", "Move top, bottom, left, or right edge"],
-  ["Alt / Cmd + arrows", "Move by 10 / 1 pixel"],
-  ["A", "Add a starter box at viewport center"],
-  ["Click empty space twice / N", "First click top-left, second bottom-right"],
-  ["Double-click same empty point", "Add a gutter-bounded region"],
-  ["Delete / Backspace", "Delete selected box (alternate)"],
-  ["Ctrl or Cmd + Z", "Undo"],
-  ["Ctrl or Cmd + Shift + Z / Ctrl + Y", "Redo"],
-  ["Ctrl or Cmd + S", "Save current chapter"],
-  ["? / Escape", "Open help / clear selection or close help"],
-];
-const zoomLevels = [0, 10, 20, 30, 40, 55, 70, 85, 100, 125];
 const selectClass = "h-9 min-w-0 rounded-md border border-input bg-background pl-3 text-sm";
 const handles = [
   ["nw", "-left-1.5 -top-1.5 cursor-nwse-resize"],
@@ -83,25 +63,18 @@ export function Panels({ active }) {
   const [saved, setSaved] = useState(emptyBoxes);
   const [undo, setUndo] = useState([]);
   const [redo, setRedo] = useState([]);
-  const [keyboardEditing, setKeyboardEditing] = useState(() => localStorage.getItem(keyboardSetting) !== "false");
-  const [keyboardEdge, setKeyboardEdge] = useState("move");
+  const [keyboardEditing] = useState(() => localStorage.getItem(keyboardSetting) !== "false");
   const [pointerAction, setPointerAction] = useState("");
-  const [drawMode, setDrawMode] = useState(false);
   const [drawAnchor, setDrawAnchor] = useState(null);
-  const help = useRef(null);
   const requestedChapter = useRef(null);
   const notifiedSplitJob = useRef(null);
   const [selected, setSelected] = useState(null);
   const [selectedMany, setSelectedMany] = useState(() => new Set());
-  const [reviewMode, setReviewMode] = useState(false);
-  const [reviewed, setReviewed] = useState(() => new Set());
   const [gapCursor, setGapCursor] = useState(-1);
   const [chapterDrafts, setChapterDrafts] = useState(new Map());
   const [reload, setReload] = useState(0);
   const [pending, setPending] = useState("");
-  const [progress, setProgress] = useState(0);
   const [splitProgress, setSplitProgress] = useState(null);
-  const [zoomIndex, setZoomIndex] = useState(2);
   const [draft, setDraft] = useState(null);
   const [tileError, setTileError] = useState(false);
   const [gutters, setGutters] = useState([]);
@@ -115,10 +88,9 @@ export function Panels({ active }) {
   const canvas = useRef(null);
   const snapCanvas = useRef(null);
   const viewport = useRef(null);
-  const zoomAnchor = useRef(null);
   const localEdits = useRef(false);
   const refreshPending = useRef(false);
-  const zoom = zoomLevels[zoomIndex];
+  const zoom = 20;
   const dirty = boxes !== saved;
   const query = new URLSearchParams({ series, chapter });
   const chapterKey = JSON.stringify([series, chapter]);
@@ -297,32 +269,6 @@ export function Panels({ active }) {
     return () => controller.abort();
   }, [document, series, chapter, reload]);
 
-  useLayoutEffect(() => {
-    const anchor = zoomAnchor.current;
-    zoomAnchor.current = null;
-    if (!anchor || !canvas.current) return;
-    const scroller = viewport.current;
-    const view = scroller.getBoundingClientRect();
-    const strip = canvas.current.getBoundingClientRect();
-    scroller.scrollLeft += strip.left + anchor.x * strip.width - view.left - scroller.clientWidth / 2;
-    scroller.scrollTop += strip.top + anchor.y * strip.height - view.top - anchor.offsetY;
-  }, [zoom]);
-
-  function changeZoom(direction) {
-    const next = zoomIndex + direction;
-    if (drag.current || next < 0 || next >= zoomLevels.length) return;
-    const scroller = viewport.current;
-    const view = scroller.getBoundingClientRect();
-    const strip = canvas.current.getBoundingClientRect();
-    const offsetY = scroller.scrollTop === 0 ? 0 : scroller.clientHeight / 2;
-    zoomAnchor.current = {
-      x: strip.width ? clamp((view.left + scroller.clientWidth / 2 - strip.left) / strip.width, 0, 1) : 0.5,
-      y: strip.height ? clamp((view.top + offsetY - strip.top) / strip.height, 0, 1) : 0,
-      offsetY,
-    };
-    setZoomIndex(next);
-  }
-
   function openReview(result) {
     const records = (result?.boxes ?? []).map((box, index) => ({ id: index, box }));
     nextBoxId.current = records.length;
@@ -331,11 +277,9 @@ export function Panels({ active }) {
     setSaved(records);
     setUndo([]);
     setRedo([]);
-    setKeyboardEdge("move");
     setSelected(records[0]?.id ?? null);
     navigationAnchor.current = null;
     setSelectedMany(new Set());
-    setReviewed(new Set());
     setGapCursor(-1);
     setTileError(false);
   }
@@ -353,88 +297,35 @@ export function Panels({ active }) {
     openReview(null);
     drawCorner.current = null;
     setDrawAnchor(null);
-    setDrawMode(false);
     setSeries(nextSeries);
     setChapter(nextChapter);
     viewport.current?.scrollTo(0, 0);
   }
 
-  async function detect() {
-    const progressId = crypto.randomUUID();
-    const controller = new AbortController();
-    let timer;
-    setPending("detect");
-    setProgress(0);
-    async function poll() {
-      try {
-        const response = await request(`/api/panels/progress/${progressId}`, { signal: controller.signal });
-        const { percent } = await response.json();
-        if (!controller.signal.aborted && percent !== null) setProgress(percent);
-      } catch {
-        // The detection request reports failures.
-      } finally {
-        if (!controller.signal.aborted) timer = setTimeout(poll, 750);
-      }
-    }
-    timer = setTimeout(poll, 400);
-    try {
-      const response = await send("/api/panels/detect", { series, chapter, source: document.source, progress_id: progressId });
-      openReview(await response.json());
-    } catch (error) {
-      toast.error("Detection failed", { description: error.message });
-    } finally {
-      controller.abort();
-      clearTimeout(timer);
-      setPending("");
-    }
-  }
-
-  async function save(all = false) {
-    const edits = all ? new Map(chapterDrafts) : new Map();
-    if (dirty) edits.set(chapterKey, { document, boxes });
-    else edits.delete(chapterKey);
+  async function save() {
+    if (!dirty) return;
     setPending("save");
-    let count = 0;
-    let splitStarted = false;
-    const failures = [];
     try {
-      for (const [key, edit] of edits) {
-        const [editSeries, editChapter] = JSON.parse(key);
-        try {
-          const payload = {
-            series: editSeries, chapter: editChapter,
-            source: edit.document.source, boxes: edit.boxes.map(row => row.box),
-          };
-          if (!all && key === chapterKey) {
-            const response = await send("/api/panels/chapter/save-and-split", {
-              ...payload, minimum: 1200, maximum: 3000,
-            }, "PUT");
-            const job = await response.json();
-            localStorage.setItem("bliss.panels.splitJob", job.id);
-            notifiedSplitJob.current = job.id;
-            setSplitProgress(job);
-            setPending("split");
-            splitStarted = true;
-          } else {
-            await send("/api/panels/chapter", payload, "PUT");
-          }
-          if (key === chapterKey) setSaved(edit.boxes);
-          setChapterDrafts(current => {
-            const remaining = new Map(current);
-            remaining.delete(key);
-            return remaining;
-          });
-          count++;
-        } catch (error) {
-          failures.push(`${editSeries} · ${editChapter}: ${error.message}`);
-        }
-      }
-      if (count) toast.success(all ? `Saved panel edits for ${count} chapter${count === 1 ? "" : "s"}`
-        : splitStarted ? "Panel edits saved; split images are running in the background" : "Panel edits saved");
-      if (failures.length) toast.error("Some panel edits could not be saved", { description: failures.join(" · ") });
-      if (!failures.length) localEdits.current = !all && chapterDrafts.size > 0;
-    } finally {
-      if (!splitStarted) setPending("");
+      const response = await send("/api/panels/chapter/save-and-split", {
+        series, chapter, source: document.source, boxes: boxes.map(row => row.box),
+        minimum: 1200, maximum: 3000,
+      }, "PUT");
+      const job = await response.json();
+      localStorage.setItem("bliss.panels.splitJob", job.id);
+      notifiedSplitJob.current = job.id;
+      setSplitProgress(job);
+      setPending("split");
+      setSaved(boxes);
+      setChapterDrafts(current => {
+        const remaining = new Map(current);
+        remaining.delete(chapterKey);
+        localEdits.current = remaining.size > 0;
+        return remaining;
+      });
+      toast.success("Panel edits saved; split images are running in the background");
+    } catch (error) {
+      setPending("");
+      toast.error("Could not save panel edits", { description: error.message });
     }
   }
 
@@ -486,7 +377,7 @@ export function Panels({ active }) {
     const overlaps = row => boxes.some(other => other.id !== row.id
       && Math.max(0, Math.min(row.box[2], other.box[2]) - Math.max(row.box[0], other.box[0]))
         * Math.max(0, Math.min(row.box[3], other.box[3]) - Math.max(row.box[1], other.box[1])) > 0);
-    const matches = uncertain || reviewMode
+    const matches = uncertain
       ? row => touchesStripBoundary(row.box, document.width, document.height) || overlaps(row)
       : undefined;
     const deletedAt = navigationAnchor.current;
@@ -495,7 +386,6 @@ export function Panels({ active }) {
     if (row) {
       reveal(row);
       navigationAnchor.current = null;
-      if (reviewMode) setReviewed(old => new Set(old).add(row.id));
     }
     else if (uncertain) toast.info("No boxes touch a strip boundary.");
   }
@@ -604,16 +494,12 @@ export function Panels({ active }) {
       if (!((key === "z" && event.shiftKey) || (key === "y" && !event.shiftKey && event.ctrlKey))) return false;
       redoEdit();
       viewport.current.focus({ preventScroll: true });
-    } else if (key === "?" && !event.repeat) {
-      help.current?.showModal();
     } else if (key === "w") navigate(1);
     else if (key === "2") navigate(-1);
     else if (key === "z") {
       event.preventDefault();
       if (!event.repeat) remove();
     }
-    else if (key === "f") stepChapter(1);
-    else if (key === "e") stepChapter(-1);
     else if (key === "x") navigate(1, true);
     else if (key === "g") navigateGap();
     else if (key === "a") {
@@ -621,7 +507,6 @@ export function Panels({ active }) {
     } else if (key === "n" && !event.repeat) {
       drawCorner.current = null;
       setDrawAnchor(null);
-      setDrawMode(true);
       toast.info("Draw a box with two clicks: first corner, then opposite corner.");
     } else return false;
     event.preventDefault();
@@ -720,7 +605,6 @@ export function Panels({ active }) {
       drawCorner.current = null;
       setPointerAction("");
       setDrawAnchor(null);
-      setDrawMode(false);
       if (event.detail > 1 && Math.abs(first.x - point.x) <= 8 && Math.abs(first.y - point.y) <= 8) {
         ignoreDoubleClick.current = false;
         addFromGap(event);
@@ -861,7 +745,6 @@ export function Panels({ active }) {
       drawCorner.current = null;
       setPointerAction("");
       setDrawAnchor(null);
-      setDrawMode(false);
       setSelected(null);
       viewport.current.focus({ preventScroll: true });
       return;
@@ -878,7 +761,6 @@ export function Panels({ active }) {
       const edge = event.key === "ArrowUp" || event.key === "ArrowDown"
         ? (event.shiftKey ? "s" : "n")
         : (event.shiftKey ? "e" : "w");
-      setKeyboardEdge(edge);
       const axisLines = edge === "n" || edge === "s"
         ? [...gutters.flatMap(item => [item.top, item.bottom]), ...boxes.flatMap(item => item.id === row.id ? [] : [item.box[1], item.box[3]])]
         : boxes.flatMap(item => item.id === row.id ? [] : [item.box[0], item.box[2]]);
@@ -913,11 +795,6 @@ export function Panels({ active }) {
   }, [active, canEdit, keyboardEditing]);
 
   const chapters = seriesList?.find(item => item.name === series)?.chapters ?? [];
-  const suspiciousRows = boxes.filter(row => touchesStripBoundary(row.box, document?.width ?? 0, document?.height ?? 0)
-    || boxes.some(other => other.id !== row.id
-      && Math.max(0, Math.min(row.box[2], other.box[2]) - Math.max(row.box[0], other.box[0]))
-        * Math.max(0, Math.min(row.box[3], other.box[3]) - Math.max(row.box[1], other.box[1])) > 0));
-  const uncheckedSuspicious = suspiciousRows.filter(row => !reviewed.has(row.id)).length;
   return (
     <section className="grid h-full min-h-0 grid-cols-1 gap-3 lg:grid-cols-[18rem_minmax(0,1fr)]">
       <style>{`

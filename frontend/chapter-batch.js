@@ -12,7 +12,7 @@ export async function batchRequest(path, body, signal) {
   }, "Check the selection and settings, then try again.");
 }
 
-export async function runWithProgress(path, payload, progressPath, report) {
+async function runWithProgress(path, payload, progressPath, report) {
   const progress_id = crypto.randomUUID();
   const controller = new AbortController();
   let timer;
@@ -36,9 +36,6 @@ export async function runWithProgress(path, payload, progressPath, report) {
 }
 
 export const batchSections = {
-  stitch: { catalog: "stitch", actions: [["renumber", "Renumber"], ["create", "Stitch"]] },
-  panels: { catalog: "panels", actions: [["detect", "Detect Panels"]], perChapter: true },
-  "split-strip": { catalog: "split", actions: [["split", "Split & Save"]], perChapter: true },
   narration: { catalog: "narration", actions: [["narrate", "Start Narration"]], perChapter: true },
   preview: { catalog: "preview", actions: [["render", "Render Previews"]] },
   backup: { catalog: "stitch", actions: [["backup", "Move to Backup"]] },
@@ -47,23 +44,6 @@ export const batchSections = {
 export async function runBatchItem(action, item, settings, report, stopped) {
   const query = new URLSearchParams(item);
   switch (action) {
-    case "renumber":
-      await batchRequest("/api/stitch/renumber", item);
-      return;
-    case "create":
-      await runWithProgress("/api/stitch/create", item, "/api/stitch/progress", report);
-      return;
-    case "detect": {
-      const document = await batchRequest(`/api/panels/chapter?${query}`);
-      await runWithProgress("/api/panels/detect", { ...item, source: document.source }, "/api/panels/progress", report);
-      return;
-    }
-    case "split": {
-      const payload = { ...item, ...settings };
-      const plan = await batchRequest("/api/split/preview", payload);
-      if (!stopped()) await batchRequest("/api/split/save", { ...payload, preview_id: plan.id });
-      return;
-    }
     case "render": {
       const details = await batchRequest(`/api/preview/chapter?${query}`);
       if (stopped()) return;

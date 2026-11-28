@@ -19,7 +19,7 @@ async function audioApi(path,body,token){
   if(!response.ok)throw Error(typeof value.detail==='string'?value.detail:'Enzo Audio local connection failed. Check Bliss and pair again.');
   return value;
 }
-async function chosenTab(action){
+async function chosenTab(){
   const {tabId,accountPath}=await chrome.storage.local.get(['tabId','accountPath']);
   if(!Number.isInteger(tabId))throw Error('Open AI Studio in your normal browser, then connect that tab from the extension popup.');
   let tab;
@@ -58,7 +58,7 @@ async function ready(tabId,previousDocument,expiresAt=Date.now()+25000){
 }
 async function execute(command){
   if(!['hello','prepare','snapshot','send','recover'].includes(command.action))throw Error('Unknown narration action.');
-  let tab=await chosenTab(command.action);
+  let tab=await chosenTab();
   const {token,accountPath='/u/0'}=await chrome.storage.local.get(['token','accountPath']);
   const progress=step=>api('/progress',{id:command.id,step},token);
   if(Date.now()>command.expiresAt)throw Error('This browser action expired. Inspect the tab before resuming.');

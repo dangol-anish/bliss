@@ -39,7 +39,7 @@ export function WorkflowActivity() {
   return <ul aria-label="Active operations" className="mt-3 grid gap-2 border-t border-white/10 px-2 pt-3 text-xs text-muted-foreground">
     {operations.map(({ id, stage, label, percent, series, chapter, end_chapter }) =>
       <li key={id}>
-        <a href={`#${stage}`} className="block break-words hover:text-white">
+        <a href={`#${stage === "chapter-workflow" ? "downloader" : stage}`} className="block break-words hover:text-white">
           {label}{Number.isInteger(percent) ? ` · ${percent}%` : ""}
           {series && <span className="block">{series} · {chapter}{end_chapter && end_chapter !== chapter ? `–${end_chapter}` : ""}</span>}
         </a>

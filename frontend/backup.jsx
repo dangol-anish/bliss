@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChapterSelect } from "./stitch.jsx";
+import { ChapterSelect } from "./chapter-select.jsx";
 import { Button } from "./ui/button";
 import { toast } from "./notifications.js";
 import { apiRequest as request } from "./api.js";

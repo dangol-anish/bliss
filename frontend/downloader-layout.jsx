@@ -8,11 +8,9 @@ import { Button } from "./ui/button";
 import { Narration } from "./narration.jsx";
 import { RecapPreview } from "./recap-preview.jsx";
 import { Panels } from "./panels.jsx";
-import { SplitStrip } from "./split-strip.jsx";
 import { GeminiHandoff } from "./gemini-handoff.jsx";
 import { EnzoAudio } from "./enzo-audio.jsx";
 import { ShortVideo } from "./short-video.jsx";
-import { Stitch } from "./stitch.jsx";
 import { WorkflowActivity } from "./workflow-activity.jsx";
 import { SystemControl } from "./system-control.jsx";
 
@@ -26,7 +24,7 @@ function subscribeToStep(callback) {
 function currentStep() {
   const hash = window.location.hash;
   if (["#gemini-handoff", "#enzo-audio", "#short-video"].includes(hash)) return "#shorts";
-  return ["#stitch", "#panels", "#split-strip", "#narration", "#preview", "#shorts", "#backup", "#system"].includes(hash) ? hash : "#downloader";
+  return ["#panels", "#narration", "#preview", "#shorts", "#backup", "#system"].includes(hash) ? hash : "#downloader";
 }
 
 function DownloaderLayout() {
@@ -44,8 +42,6 @@ function DownloaderLayout() {
     const pageNames = {
       "#downloader": "Downloader",
       "#panels": "Panels",
-      "#stitch": "Stitch",
-      "#split-strip": "Split Strip",
       "#narration": "Narration",
       "#preview": "Preview",
       "#shorts": "Shorts",
@@ -54,14 +50,12 @@ function DownloaderLayout() {
     };
     document.title = `${pageNames[step] || "Downloader"} | Bliss`;
   }, [step]);
-  const stitchSelected = step === "#stitch";
   const panelsSelected = step === "#panels";
   const previewSelected = step === "#preview";
   const narrationSelected = step === "#narration";
   const shortsSelected = step === "#shorts";
   const backupSelected = step === "#backup";
   const systemSelected = step === "#system";
-  const splitSelected = step === "#split-strip";
 
   return (
     <>
@@ -98,12 +92,6 @@ function DownloaderLayout() {
       <main hidden={!panelsSelected} aria-label="Panels" className={`${workspaceClass} h-[calc(100dvh-4rem)] sm:h-[calc(100dvh-4.5rem)]`}>
         <Panels active={panelsSelected} />
       </main>
-      {splitSelected && (
-        <main aria-label="Split Strip" className={`${workspaceClass} h-[calc(100dvh-4rem)] sm:h-[calc(100dvh-4.5rem)]`}>
-          <div className="mb-3"><ChapterBatch section="split-strip" /></div>
-          <SplitStrip />
-        </main>
-      )}
       {narrationSelected && (
         <main aria-label="Narration" className={workspaceClass}>
           <div className="mb-3"><ChapterBatch section="narration" /></div>
@@ -153,12 +141,6 @@ function DownloaderLayout() {
         </main>
       )}
       {systemSelected && <main aria-label="System and stop Bliss" className={workspaceClass}><SystemControl /></main>}
-      {stitchSelected && (
-        <main aria-label="Stitch" className={workspaceClass}>
-          <div className="mb-3"><ChapterBatch section="stitch" /></div>
-          <Stitch />
-        </main>
-      )}
     </>
   );
 }

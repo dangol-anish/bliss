@@ -277,16 +277,16 @@ def apply_watermark(canvas):
     canvas.paste(watermark, (width - watermark.width - 22, height - watermark.height - 18), watermark)
 
 
-def render(folder, source, beats, target, report, *, opening_bell=False, size=SIZE, panel_image=None,
-           continuous_motion=True, speed=SPEED):
+def render(folder, source, beats, target, report, *, opening_bell=False):
+    size = SIZE
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise ValueError("Install FFmpeg to generate a preview.")
     if opening_bell and not BELL.is_file():
         raise ValueError("Copy episode-one-bell.mp3 into the Bliss data folder to render Episode 1.")
     script, cues = spoken_track(beats)
     report(5)
-    audio, words = audio_track(target.parent, script, speed)
-    frames = match_cues(script, cues, words, speed)
+    audio, words = audio_track(target.parent, script)
+    frames = match_cues(script, cues, words)
     duration = float(subprocess.check_output([
         "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
         "default=noprint_wrappers=1:nokey=1", str(audio)
@@ -315,16 +315,13 @@ def render(folder, source, beats, target, report, *, opening_bell=False, size=SI
                 "-c:a", "aac", "-movflags", "+faststart", "-y", "preview.mp4",
             ], cwd=work, stdin=subprocess.PIPE, stderr=errors)
             with registered_process(encoder), ExitStack() as stack:
-                if panel_image is None:
-                    strip, current = stack.enter_context(open_strip(folder, source, exact=True))
-                    boxes = read_review(folder, current)
-                    if boxes is None:
-                        raise ValueError("Save the chapter panels first.")
-
-                    def panel_image(panel):
-                        left, top, right, bottom = boxes[int(panel[1:]) - 1]
-                        return strip.image(top, bottom, left, right)
-
+                strip, current = stack.enter_context(open_strip(folder, source, exact=True))
+                boxes = read_review(folder, current)
+                if boxes is None:
+                    raise ValueError("Save the chapter panels first.")
+                def panel_image(panel):
+                    left, top, right, bottom = boxes[int(panel[1:]) - 1]
+                    return strip.image(top, bottom, left, right)
                 total_frames = max(frames[-1][1] + 1, round(duration * FPS))
                 try:
                     for index, (panel, frame) in enumerate(frames):
@@ -334,7 +331,7 @@ def render(folder, source, beats, target, report, *, opening_bell=False, size=SI
                         with ExitStack() as images:
                             crop = images.enter_context(panel_image(panel))
                             tall = crop.height >= 1.5 * crop.width
-                            if continuous_motion and tall:
+                            if tall:
                                 if move in ("in", "out"):
                                     move = "tall"
                                 elif move == "left":
@@ -344,26 +341,21 @@ def render(folder, source, beats, target, report, *, opening_bell=False, size=SI
                             background, layer = panel_layers(crop, size)
                             images.enter_context(background)
                             images.enter_context(layer)
-                            use_pan = continuous_motion and move in SLIDES
+                            use_pan = move in SLIDES
                             if use_pan:
                                 with ImageOps.contain(crop, (size[0] - 112, size[1])) as foreground:
                                     width, height = foreground.size
                                 aperture = ((size[0] - width) // 2, (size[1] - height) // 2, width, height)
                                 # Preserve the static shadow underneath the fixed panel window.
                                 background.paste(layer, (0, 0), layer)
-                            travel = count - 1 if continuous_motion else min(count - 1, 6 if index == 0 else 8)
                             for step in range(count):
-                                if step <= travel:
-                                    phase = step / travel if travel else 1
-                                    if not continuous_motion:
-                                        phase = phase * phase * (3 - 2 * phase)
-                                    if use_pan:
-                                        canvas = contained_pan(crop, background, aperture, move, phase)
-                                    else:
-                                        canvas = panel_frame(background, layer, move, phase)
-                                    with canvas:
-                                        pixels = canvas.tobytes()
-                                encoder.stdin.write(pixels)
+                                phase = step / (count - 1) if count > 1 else 1
+                                if use_pan:
+                                    canvas = contained_pan(crop, background, aperture, move, phase)
+                                else:
+                                    canvas = panel_frame(background, layer, move, phase)
+                                with canvas:
+                                    encoder.stdin.write(canvas.tobytes())
                                 if step % FPS == 0:
                                     report(45 + 54 * (frame + step) // total_frames)
                     encoder.stdin.close()
@@ -377,7 +369,6 @@ def render(folder, source, beats, target, report, *, opening_bell=False, size=SI
                     raise RuntimeError(errors.read() or "FFmpeg could not encode the preview.")
         (work / "preview.mp4").replace(target)
     report(100)
-    return [(panel, frame / FPS) for panel, frame in frames]
 
 
 def chapter_range(downloads, series, chapter, end_chapter):
@@ -417,6 +408,13 @@ def join_previews(clips, target):
         (work / "preview.mp4").replace(target)
 
 
+def saved_video(path):
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except FileNotFoundError:
+        return False
+
+
 def install(app, downloads, *, lock=None):
     if lock is None:
         lock = ChapterOperations()
@@ -438,16 +436,10 @@ def install(app, downloads, *, lock=None):
             target = folder / "Preview" / f"{key}.mp4"
             return key, target
 
-        key, target = cached(SIZE, RENDER_VERSION)
-        if not target.is_file() or target.stat().st_size == 0:
-            for old_size in LEGACY_SIZES:
-                for old_version in LEGACY_RENDER_VERSIONS:
-                    legacy_key, legacy_target = cached(old_size, old_version)
-                    if legacy_key != key and legacy_target.is_file() and legacy_target.stat().st_size:
-                        logging.info("Reusing existing %sx%s preview for %s %s",
-                                     *old_size, series, chapter)
-                        return selected, manifest["source"], legacy_key, legacy_target, first and episode_one
-        return selected, manifest["source"], key, target, first and episode_one
+        settings = [(SIZE, RENDER_VERSION), *((size, version)
+                    for size in LEGACY_SIZES for version in LEGACY_RENDER_VERSIONS)]
+        return [(selected, manifest["source"], *cached(size, version), first and episode_one)
+                for size, version in settings]
 
     def prepare(series, chapter, end_chapter):
         chapters = chapter_range(downloads, series, chapter, end_chapter)
@@ -457,18 +449,24 @@ def install(app, downloads, *, lock=None):
                 clips.append(ready(series, folder.name, first=index == 0))
             except (ValueError, OSError) as exc:
                 raise ValueError(f"{folder.name}: {exc}") from exc
-        _, _, key, target, _ = clips[0]
-        if len(clips) > 1:
-            key = digest(["chapter range", 1, [clip[2] for clip in clips]])
-            target = target.with_name(f"{key}.mp4")
-        return clips, key, target
+        def output(group):
+            _, _, key, target, _ = group[0]
+            if len(group) > 1:
+                key = digest(["chapter range", 1, [clip[2] for clip in group]])
+                target = target.with_name(f"{key}.mp4")
+            return group, key, target
+
+        # A completed legacy video is playable as-is. New renders must use
+        # one format throughout because the join copies the encoded streams.
+        candidates = [output(group) for group in zip(*clips)]
+        return next((item for item in candidates if saved_video(item[2])), candidates[0])
 
     @app.get("/api/preview/chapter")
     def preview_chapter(series: str, chapter: str, request: Request, end_chapter: str | None = None):
         local_request(request)
         try:
             _, key, target = prepare(series, chapter, end_chapter)
-            return {"key": key, "ready": target.is_file()}
+            return {"key": key, "ready": saved_video(target)}
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
@@ -504,10 +502,10 @@ def install(app, downloads, *, lock=None):
                 percent = max(percent, value)
                 workflow_activity.report(body.progress_id, percent)
 
-            if not target.is_file():
+            if not saved_video(target):
                 limit = 95 if len(clips) > 1 else 100
                 for index, (selected, source, _, clip, opening_bell) in enumerate(clips):
-                    if not clip.is_file():
+                    if not saved_video(clip):
                         beats = [beat for reply in selected["replies"] for beat in reply["beats"]]
                         render(selected["folder"], source, beats, clip,
                                lambda value: report(limit * (index * 100 + value) // (len(clips) * 100)), opening_bell=opening_bell)
@@ -563,7 +561,7 @@ def install(app, downloads, *, lock=None):
         except ValueError as exc:
             raise HTTPException(404, str(exc)) from exc
         path = folder / "Preview" / f"{key}.mp4"
-        if not path.is_file():
+        if not saved_video(path):
             raise HTTPException(404, "Generate the preview first.")
         title = f"{chapter} to {end_chapter}" if end_chapter and end_chapter != chapter else chapter
         return FileResponse(path, media_type="video/mp4",

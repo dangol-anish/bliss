@@ -3,7 +3,6 @@ import json
 import math
 import re
 from pathlib import Path
-from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -50,7 +49,6 @@ def _source(downloads: Path, request: SourceRequest):
         raise ValueError("Choose each chapter only once.")
 
     chapters = []
-    references = []
     reference_order = {}
     character_labels = {}
     for chapter_name in request.chapters:
@@ -95,8 +93,7 @@ def _source(downloads: Path, request: SourceRequest):
                     ref = {"chapter": chapter_name, "panel_id": panel_id}
                     source_anchors.append({**ref, "source_cue": phrase})
                     if (chapter_name, panel_id) not in reference_order:
-                        reference_order[(chapter_name, panel_id)] = len(references)
-                        references.append(ref)
+                        reference_order[(chapter_name, panel_id)] = len(reference_order)
                 if source_anchors:
                     source_beats.append({"narration": text, "panel_references": source_anchors})
 
@@ -109,7 +106,7 @@ def _source(downloads: Path, request: SourceRequest):
             "source_beats": source_beats,
         })
 
-    return {"series": request.series, "chapters": chapters}, references, reference_order, character_labels
+    return {"series": request.series, "chapters": chapters}, reference_order, character_labels
 
 
 def _read_transcripts(folder_value):
@@ -205,12 +202,12 @@ def _first_sentence(text):
 
 
 def _find_character_name(text, character_labels):
-    for name, audience_label in character_labels.items():
+    for name in character_labels:
         words = re.findall(r"[a-z0-9]+", name.casefold())
         if words and all(word in GENERIC_ROLE_WORDS for word in words):
             continue
         if re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text, flags=re.IGNORECASE):
-            return name, audience_label
+            return name
     return None
 
 
@@ -237,8 +234,7 @@ def _validate_response(response, source, reference_order, character_labels, requ
             raise ValueError(f"Short {short_index}: title must be 5–9 words.")
         title_name = _find_character_name(title, character_labels)
         if title_name:
-            name, label = title_name
-            raise ValueError(f"Short {short_index}: remove character name “{name}” from the title; use the character’s clear role or relationship instead.")
+            raise ValueError(f"Short {short_index}: remove character name “{title_name}” from the title; use the character’s clear role or relationship instead.")
         beats = short.get("beats")
         if not isinstance(beats, list) or not beats:
             raise ValueError(f"Short {short_index} needs narration beats.")
@@ -299,8 +295,7 @@ def _validate_response(response, source, reference_order, character_labels, requ
         spoken = " ".join(narration_parts)
         spoken_name = _find_character_name(spoken, character_labels)
         if spoken_name:
-            name, label = spoken_name
-            raise ValueError(f"Short {short_index}: narration uses character name “{name}”. Replace it with the character’s clear role or relationship instead.")
+            raise ValueError(f"Short {short_index}: narration uses character name “{spoken_name}”. Replace it with the character’s clear role or relationship instead.")
         words = _word_count(spoken)
         sentences = _sentence_count(spoken)
         if not 160 <= words <= 1200:
@@ -343,24 +338,13 @@ def install(app, downloads):
     def source_pack(body: SourceRequest, request: Request):
         studio_bridge.local_request(request)
         try:
-            if len(set(body.chapters)) != len(body.chapters):
-                raise ValueError("Choose each chapter only once.")
-            groups = [body.chapters]
+            source, _, _ = _source(downloads, body)
             transcripts, transcript_notice = _read_transcripts(body.transcript_folder)
-            shorts = []
-            for short_number, group in enumerate(groups, 1):
-                short_request = body.model_copy(update={
-                    "chapters": group,
-                    "short_count": 1,
-                    "chapters_per_short": len(group),
-                })
-                source, _, _, _ = _source(downloads, short_request)
-                shorts.append(_artifact(source, short_number, transcripts))
             schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
             schema["properties"]["shorts"]["minItems"] = 1
             schema["properties"]["shorts"]["maxItems"] = 1
             included_chapters = body.chapters
-            return {"shorts": shorts, "series": body.series,
+            return {"shorts": [_artifact(source, 1, transcripts)], "series": body.series,
                     "chapters": included_chapters, "short_count": 1,
                     "chapters_per_short": len(included_chapters),
                     "unused_chapters": [],
@@ -374,7 +358,7 @@ def install(app, downloads):
     def validate_pack(body: ValidateRequest, request: Request):
         studio_bridge.local_request(request)
         try:
-            source, _, order, character_labels = _source(downloads, body)
+            source, order, character_labels = _source(downloads, body)
             return _validate_response(body.response, source, order, character_labels, 1)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc

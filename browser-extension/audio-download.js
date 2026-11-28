@@ -3,7 +3,6 @@ const blissSpeechRun = location.pathname.endsWith('/generate-speech') &&
   new URLSearchParams(location.search).has('bliss_run');
 const blissWavs = [];
 let blissPickerShimInstalled = false;
-let blissActiveDownloadCapture = null;
 const rememberWav = blob => {
   if (!(blob instanceof Blob) || blob.size < 1000 || blob.size > 24_000_000) return;
   blissWavs.push(blob);
@@ -27,7 +26,6 @@ window.addEventListener('message', event => {
     ready: blissSpeechRun && blissPickerShimInstalled,
   }, location.origin);
 });
-let blissPlayback;
 let scheduled = [];
 if (blissSpeechRun && typeof AudioBufferSourceNode !== 'undefined') {
   const start = AudioBufferSourceNode.prototype.start;
@@ -79,30 +77,6 @@ async function blissFindWav() {
   for (const blob of [...blissWavs].sort((a, b) => b.size - a.size)) {
     const header = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
     if (String.fromCharCode(...header).match(/^RIFF....WAVE$/s)) return blob.arrayBuffer();
-  }
-  return null;
-}
-async function blissFindPlayerWav() {
-  const players = [];
-  const visit = root => {
-    for (const element of root.querySelectorAll('*')) {
-      if (element instanceof HTMLAudioElement) players.push(element);
-      if (element.shadowRoot) visit(element.shadowRoot);
-    }
-  };
-  visit(document);
-  for (const player of players.sort((a, b) => (b.duration || 0) - (a.duration || 0))) {
-    if ((player.duration || 0) < 5 || player.readyState < 2) continue;
-    const source = player.currentSrc || player.src;
-    if (!source) continue;
-    try {
-      const response = await fetch(source, { credentials: 'include' });
-      if (!response.ok) continue;
-      const buffer = await response.arrayBuffer();
-      const header = new Uint8Array(buffer, 0, Math.min(12, buffer.byteLength));
-      if (header.byteLength === 12 && String.fromCharCode(...header).match(/^RIFF....WAVE$/s) &&
-          buffer.byteLength >= 1000 && buffer.byteLength <= 24_000_000) return buffer;
-    } catch { /* Try the next player or the captured download button. */ }
   }
   return null;
 }

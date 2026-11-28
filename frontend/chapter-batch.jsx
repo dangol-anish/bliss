@@ -1,8 +1,6 @@
 import { useRef, useState } from "react";
-import { ChapterSelect } from "./stitch.jsx";
+import { ChapterSelect } from "./chapter-select.jsx";
 import { Button } from "./ui/button";
-import { Input } from "./ui/input";
-import { Label } from "./ui/label";
 import { toast } from "./notifications";
 import { batchRequest, batchSections, runBatchItem } from "./chapter-batch.js";
 
@@ -23,10 +21,8 @@ export function ChapterBatch({ section, buttonLabel = "Batch", disabled = false 
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState("");
   const [results, setResults] = useState([]);
-  const [minimum, setMinimum] = useState(1200);
   const [reviewChapters, setReviewChapters] = useState(false);
   const [review, setReview] = useState(null);
-  const [maximum, setMaximum] = useState(3000);
 
   async function open() {
     dialog.current.showModal();
@@ -71,11 +67,6 @@ export function ChapterBatch({ section, buttonLabel = "Batch", disabled = false 
       queue.sort((a, b) => seriesOrder.indexOf(a.series) - seriesOrder.indexOf(b.series)
         || rank.get(a.series).get(a.chapter) - rank.get(b.series).get(b.chapter));
     }
-    if (action === "split" && (!Number.isInteger(minimum) || !Number.isInteger(maximum)
-      || minimum < 1 || maximum < minimum || maximum > 100000)) {
-      setError("Enter valid minimum and maximum heights.");
-      return;
-    }
     setResults([]);
     stop.current = false;
     advance(action, queue, 0);
@@ -105,7 +96,7 @@ export function ChapterBatch({ section, buttonLabel = "Batch", disabled = false 
         const label = itemName(current);
         const report = value => setProgress(`${index + 1}/${queue.length} · ${label} · ${Math.floor(value)}%`);
         report(0);
-        const result = await runBatchItem(action, current, { minimum, maximum, reviewChapters }, report, () => stop.current);
+        const result = await runBatchItem(action, current, { reviewChapters }, report, () => stop.current);
         if (result?.review && !stop.current) {
           setReview({ ...result.review, action, queue, index, label });
           return;
@@ -204,14 +195,6 @@ export function ChapterBatch({ section, buttonLabel = "Batch", disabled = false 
               </div>
             );
           })}
-          {section === "split-strip" && <div className="grid grid-cols-2 gap-2">
-            <div className="grid gap-2"><Label htmlFor="batch-min">Min height (px)</Label>
-              <Input id="batch-min" type="number" min={1} max={100000} value={minimum} disabled={busy}
-                onChange={event => setMinimum(Number(event.target.value))} /></div>
-            <div className="grid gap-2"><Label htmlFor="batch-max">Max height (px)</Label>
-              <Input id="batch-max" type="number" min={1} max={100000} value={maximum} disabled={busy}
-                onChange={event => setMaximum(Number(event.target.value))} /></div>
-          </div>}
           {section === "narration" && <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={reviewChapters} disabled={busy}
               onChange={event => setReviewChapters(event.target.checked)} />

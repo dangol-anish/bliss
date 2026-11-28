@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import baseSchema from "../prompts/gemini_short_handoff.schema.json";
-import { ChapterSelect } from "./stitch.jsx";
+import { ChapterSelect } from "./chapter-select.jsx";
 import { Button } from "./ui/button";
 import { Label } from "./ui/label";
 import { toast } from "./notifications.js";
+import { apiRequest } from "./api.js";
 
 const areaStyle = "min-h-48 w-full rounded-md border border-white/15 bg-transparent p-3 text-sm leading-relaxed";
 const draftKey = "bliss.geminiHandoff.draft.v2";
@@ -14,19 +15,10 @@ const stages = [
   ["polish", "Stage 3 — Polish + format"],
 ];
 
-async function request(path, body) {
-  const response = await fetch(path, body === undefined ? {} : {
+function request(path, body) {
+  return apiRequest(path, body === undefined ? { cache: "no-store" } : {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  });
-  const result = await response.json();
-  if (!response.ok) {
-    const detail = typeof result.detail === "string" ? result.detail : "Request failed.";
-    if (response.status === 405) {
-      throw new Error("Restart Bliss after current work finishes so the new Gemini Handoff service can load.");
-    }
-    throw new Error(detail);
-  }
-  return result;
+  }, "Bliss could not complete the Gemini Handoff request.");
 }
 
 function initialDraft() {
