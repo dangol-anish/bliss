@@ -79,18 +79,6 @@ export function ChapterBatch({ section, buttonLabel = "Batch", disabled = false 
     setError("");
     let current = queue[index];
     try {
-      if (action === "backup") {
-        setProgress("Choose a backup folder…");
-        const result = await batchRequest("/api/backup/batch", { entries: queue });
-        if (result) {
-          setResults(result.map(item => ({ label: item.file, detail: item.location,
-            checkpoint: item.checkpoint })));
-          setRows([{ id: nextId.current++, series: "", chapter: "", end_chapter: "" }]);
-          setCatalog(await batchRequest("/api/stitch/series"));
-          toast.success("Chapters moved to backup");
-        }
-        return;
-      }
       for (; index < queue.length && !stop.current; index++) {
         current = queue[index];
         const label = itemName(current);
@@ -109,7 +97,7 @@ export function ChapterBatch({ section, buttonLabel = "Batch", disabled = false 
       if (action === "narrate" && !stop.current && !failure.alertPlayed) {
         batchRequest("/api/narration/alert", {}).catch(() => {});
       }
-      setError(action === "backup" ? failure.message : `${itemName(current)} — ${failure.message}`);
+      setError(`${itemName(current)} — ${failure.message}`);
     } finally {
       running.current = false;
       setBusy(false);
@@ -207,7 +195,7 @@ export function ChapterBatch({ section, buttonLabel = "Batch", disabled = false 
             }}>Add Series</Button>
             {config.actions.map(([action, label]) => <Button type="button" key={action}
               disabled={busy || rows.some(row => !row.chapter)} onClick={() => start(action)}>{label}</Button>)}
-            {busy && section !== "backup" && <Button type="button" variant="ghost"
+            {busy && <Button type="button" variant="ghost"
               disabled={stopping} onClick={() => { stop.current = true; setStopping(true); }}>
               {stopping ? "Stopping…" : "Stop Batch"}</Button>}
           </div>
@@ -216,8 +204,6 @@ export function ChapterBatch({ section, buttonLabel = "Batch", disabled = false 
           {error && <p role="alert" className="text-sm">{error}</p>}
           {results.map(item => <div key={item.watch ?? item.label} className="grid gap-1 text-sm">
             <span>{item.label}</span>
-            {item.detail && <span className="break-all text-muted-foreground">{item.detail}</span>}
-            {item.checkpoint && <span className="text-muted-foreground">Story saved through {item.checkpoint}.</span>}
             {item.watch && <div className="flex gap-2">
               <Button asChild variant="outline" size="sm"><a href={item.watch} target="_blank" rel="noreferrer">Watch</a></Button>
               <Button asChild variant="outline" size="sm"><a href={item.download} download>Download</a></Button>

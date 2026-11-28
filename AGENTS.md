@@ -12,6 +12,7 @@
 ## Rule 2. Does the design match?
 
 - For every new feature or edit, look at how Bliss already handles comparable work. Match the relevant architecture, interfaces, data formats, and interaction patterns. For UI changes, also match the existing components and visual styling.
+- **Use shadcn/ui exclusively for user-facing UI components.** Reuse the shadcn/ui components in `frontend/ui` and compose them to build workflow screens. Do not create homemade controls, visual primitives, or a competing custom component system. If a needed component is missing, use its shadcn/ui implementation and required primitives rather than designing a custom substitute.
 - Before departing from an established pattern, identify what it cannot support and explain why the requested outcome requires a different design. If the departure would materially change the system's design or expand the scope, discuss it with the user before implementing it.
 - Before finishing, compare the result with the existing design and verify that any departure has a clear reason.
 

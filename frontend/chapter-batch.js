@@ -38,7 +38,6 @@ async function runWithProgress(path, payload, progressPath, report) {
 export const batchSections = {
   narration: { catalog: "narration", actions: [["narrate", "Start Narration"]], perChapter: true },
   preview: { catalog: "preview", actions: [["render", "Render Previews"]] },
-  backup: { catalog: "stitch", actions: [["backup", "Move to Backup"]] },
 };
 
 export async function runBatchItem(action, item, settings, report, stopped) {

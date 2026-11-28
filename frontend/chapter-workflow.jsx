@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { Button } from "./ui/button";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "./ui/card.tsx";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
+import { Progress } from "./ui/progress.tsx";
+import { Separator } from "./ui/separator.tsx";
 import { toast } from "./notifications.js";
 import { apiRequest } from "./api.js";
 
@@ -132,94 +135,132 @@ export function ChapterWorkflow() {
 
   const running = job?.status === "running";
   return (
-    <div className="grid max-w-2xl gap-5">
-      <header className="grid gap-1">
-        <h1 className="text-2xl font-semibold">Download &amp; Prepare</h1>
-        <p className="text-sm text-muted-foreground">Add one or more manhwa and chapter ranges. Bliss runs each one through download, renumber, stitch, and panel detection in order.</p>
-      </header>
-      <form onSubmit={startWorkflow} className="grid gap-4 rounded-xl border border-white/10 bg-neutral-950/50 p-4">
-        {entries.map((entry, index) => (
-          <fieldset key={entry.id} className="grid gap-3 rounded-lg border border-white/10 p-3">
-            <legend className="px-1 text-sm font-medium">Manhwa {index + 1}</legend>
-            <div className="grid gap-2">
-              <Label htmlFor={`${entry.id}-url`}>Series link</Label>
-              <Input id={`${entry.id}-url`} inputMode="url" autoComplete="off" required maxLength={2048}
-                placeholder="Webtoon or Weeb Central link" value={entry.url} disabled={running || starting}
-                onChange={event => updateEntry(entry.id, "url", event.target.value)} />
-            </div>
-            <fieldset className="grid grid-cols-2 gap-3">
-              <legend className="col-span-2 mb-1 text-sm text-muted-foreground">Chapter positions in this series</legend>
-              <div className="grid gap-2">
-                <Label htmlFor={`${entry.id}-start`}>From</Label>
-                <Input id={`${entry.id}-start`} type="number" min="1" step="1" placeholder="First" value={entry.start} required
-                  disabled={running || starting} onChange={event => updateEntry(entry.id, "start", event.target.value)} />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor={`${entry.id}-end`}>To</Label>
-                <Input id={`${entry.id}-end`} type="number" min="1" step="1" placeholder="Last" value={entry.end} required
-                  disabled={running || starting} onChange={event => updateEntry(entry.id, "end", event.target.value)} />
-              </div>
-            </fieldset>
-            {entries.length > 1 && <Button type="button" variant="ghost" className="justify-self-start"
-              disabled={running || starting} onClick={() => setEntries(current => current.filter(item => item.id !== entry.id))}>
-              Remove manhwa {index + 1}
-            </Button>}
-          </fieldset>
-        ))}
-        <Button type="button" variant="outline" className="justify-self-start" disabled={running || starting} onClick={addEntry}>
-          Add another manhwa
-        </Button>
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={running || starting || entries.some(entry => !entry.url.trim())}>
-            {starting ? "Starting…" : running ? "Preparing queue…" : "Download & Prepare queue"}
-          </Button>
-          <Button type="button" variant="outline" onClick={openFolder}>Open downloads</Button>
-          {running && job.stage === "download" && job.can_cancel_download !== false && <Button type="button" variant="ghost" disabled={cancelling} onClick={cancelDownload}>
-            {cancelling ? "Cancelling…" : "Cancel download"}
-          </Button>}
-        </div>
-      </form>
+    <div className="grid content-start gap-3">
+      <h1 className="text-xl font-semibold leading-tight">Download &amp; Prepare</h1>
+      <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1.65fr)_minmax(18rem,0.85fr)]">
+        <Card className="min-w-0 gap-0 border-white/10 bg-neutral-950/50 py-0 text-foreground shadow-none">
+          <CardHeader className="gap-1 px-4 py-4">
+            <CardTitle className="text-base">Manhwa to prepare</CardTitle>
+          </CardHeader>
+          <Separator />
+          <CardContent className="min-w-0 p-4">
+            <form id="chapter-prepare-form" onSubmit={startWorkflow} className="grid content-start gap-4">
+              {entries.map((entry, index) => (
+                <fieldset key={entry.id} className="grid min-w-0 gap-2 border-b border-white/10 pb-4 last:border-b-0 last:pb-0">
+                  <legend className="sr-only">Manhwa {index + 1}</legend>
+                  <div className="flex min-h-8 items-center justify-between gap-2">
+                    <span className="text-sm font-medium">Manhwa {index + 1}</span>
+                    {entries.length > 1 && <Button type="button" size="sm" variant="ghost" className="h-8 px-2 text-muted-foreground"
+                      disabled={running || starting} onClick={() => setEntries(current => current.filter(item => item.id !== entry.id))}>
+                      Remove
+                    </Button>}
+                  </div>
+                  <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,1.8fr)_minmax(5.5rem,0.6fr)_minmax(5.5rem,0.6fr)] md:items-end">
+                    <div className="grid min-w-0 gap-1.5">
+                      <Label htmlFor={`${entry.id}-url`} className="text-xs text-muted-foreground">Series link</Label>
+                      <Input id={`${entry.id}-url`} className="h-9 text-sm" inputMode="url" autoComplete="off" required maxLength={2048}
+                        placeholder="Paste a Webtoon or Weeb Central link" value={entry.url} disabled={running || starting}
+                        onChange={event => updateEntry(entry.id, "url", event.target.value)} />
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label htmlFor={`${entry.id}-start`} className="text-xs text-muted-foreground">From</Label>
+                      <Input id={`${entry.id}-start`} className="h-9 text-sm" type="number" min="1" step="1" placeholder="First"
+                        value={entry.start} required disabled={running || starting}
+                        onChange={event => updateEntry(entry.id, "start", event.target.value)} />
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label htmlFor={`${entry.id}-end`} className="text-xs text-muted-foreground">To</Label>
+                      <Input id={`${entry.id}-end`} className="h-9 text-sm" type="number" min="1" step="1" placeholder="Last"
+                        value={entry.end} required disabled={running || starting}
+                        onChange={event => updateEntry(entry.id, "end", event.target.value)} />
+                    </div>
+                  </div>
+                </fieldset>
+              ))}
+              <Button type="button" size="sm" variant="outline" className="justify-self-start" disabled={running || starting} onClick={addEntry}>
+                Add another manhwa
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
 
-      {job && <section aria-live="polite" aria-label="Chapter preparation progress" className="grid gap-3 rounded-xl border border-white/10 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-medium">What Bliss is doing</h2>
-          {job.queue_total > 1 && <span className="text-xs text-muted-foreground">Manhwa {job.queue_index || 1} of {job.queue_total}</span>}
-          {job.series && <span className="text-xs text-muted-foreground">{job.series}{job.chapters?.length ? ` · ${job.chapters.length} chapters` : ""}</span>}
-        </div>
-        {job.queue?.length > 0 && <ol aria-label="Manhwa queue" className="grid gap-1 text-sm">
-          {job.queue.map((item, index) => <li key={`${index}-${item.start}-${item.end}`} className="flex flex-wrap justify-between gap-2 rounded bg-white/5 px-3 py-2">
-            <span>{item.series || `Manhwa ${index + 1}`} · chapters {item.start}–{item.end}</span>
-            <span className="capitalize text-muted-foreground">{item.status}{item.chapters_prepared != null ? ` · ${item.chapters_prepared} prepared` : ""}</span>
-          </li>)}
-        </ol>}
-        <ol className="grid gap-2 sm:grid-cols-2">
-          {job.steps?.map((step, index) => (
-            <li key={step.key} aria-current={step.status === "running" ? "step" : undefined}
-              className={`grid grid-cols-[1.75rem_1fr] items-start gap-2 rounded-lg border p-3 ${step.status === "running" ? "border-cyan-400 bg-cyan-950/30" : step.status === "complete" ? "border-emerald-700/70 bg-emerald-950/20" : step.status === "failed" ? "border-red-700 bg-red-950/20" : "border-white/10"}`}>
-              <span className="grid size-7 place-items-center rounded-full bg-black/40 text-xs font-semibold">
-                {step.status === "complete" ? "✓" : index + 1}
-              </span>
-              <span className="grid gap-1">
-                <span className="text-sm font-medium">{step.label}</span>
-                {step.status === "running" && <progress className="h-1.5 w-full accent-cyan-400" max="100" value={step.percent} />}
-                {step.status === "running" && <span className="text-xs text-muted-foreground">{step.percent}%</span>}
-              </span>
-            </li>
-          ))}
-        </ol>
-        <p role={job.status === "failed" ? "alert" : "status"} className="text-sm text-muted-foreground">{job.message}</p>
-        {job.error && <p role="alert" className="text-sm text-red-300">{job.error}</p>}
-        {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
-        {job.results?.length > 0 && <div className="grid justify-items-start gap-2">
-          {job.results.map((result, index) => {
-            const panelsUrl = `/?${new URLSearchParams({ series: result.series, chapter: result.first_chapter })}#panels`;
-            return <Button key={index} asChild variant="outline">
-              <a href={panelsUrl}>Open {result.series} · {result.first_chapter} in Panels</a>
-            </Button>;
-          })}
-        </div>}
-      </section>}
-      {!job && error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+        <Card className="min-w-0 gap-0 border-white/10 bg-neutral-950/50 py-0 text-foreground shadow-none">
+          <CardHeader className="gap-1 px-4 py-4">
+            <div className="flex items-center justify-between gap-3">
+              <CardTitle className="text-base">{job ? "Preparation progress" : "Queue"}</CardTitle>
+              <span className="text-xs text-muted-foreground">{entries.length} {entries.length === 1 ? "entry" : "entries"}</span>
+            </div>
+          </CardHeader>
+          <Separator />
+          <CardContent className="grid content-start gap-4 p-4">
+            {!job ? (
+              <ul aria-label="Queue preview" className="divide-y divide-white/10">
+                {entries.map((entry, index) => (
+                  <li key={entry.id} className="grid gap-1.5 py-3 first:pt-0 last:pb-0">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-sm font-medium">Manhwa {index + 1}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {entry.start || "—"}–{entry.end || "—"}
+                      </span>
+                    </div>
+                    <span className="truncate text-xs text-muted-foreground" title={entry.url}>
+                      {entry.url || "Series link needed"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <section aria-live="polite" aria-label="Chapter preparation progress" className="grid content-start gap-4">
+                {job.queue_total > 1 && <p className="text-xs text-muted-foreground">Manhwa {job.queue_index || 1} of {job.queue_total}</p>}
+                {job.series && <p className="truncate text-sm font-medium" title={job.series}>{job.series}{job.chapters?.length ? ` · ${job.chapters.length} chapters` : ""}</p>}
+                {job.queue?.length > 0 && <ul aria-label="Manhwa queue" className="divide-y divide-white/10">
+                  {job.queue.map((item, index) => <li key={`${index}-${item.start}-${item.end}`} className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0 text-xs">
+                    <span className="min-w-0 truncate">{item.series || `Manhwa ${index + 1}`} · {item.start}–{item.end}</span>
+                    <span className="shrink-0 capitalize text-muted-foreground">{item.status}{item.chapters_prepared != null ? ` · ${item.chapters_prepared} ready` : ""}</span>
+                  </li>)}
+                </ul>}
+                <ol className="grid gap-2">
+                  {job.steps?.map(step => (
+                    <li key={step.key} aria-current={step.status === "running" ? "step" : undefined} className="grid gap-1.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-sm">{step.label}</span>
+                        <span className="shrink-0 text-xs capitalize text-muted-foreground">
+                          {step.status === "complete" ? "Done" : step.status === "pending" ? "Waiting" : step.status}
+                          {step.status === "running" ? ` · ${step.percent}%` : ""}
+                        </span>
+                      </div>
+                      {step.status === "running" && <Progress aria-label={`${step.label} progress`} className="h-1.5 bg-white/10" value={step.percent} />}
+                    </li>
+                  ))}
+                </ol>
+                <p role={job.status === "failed" ? "alert" : "status"} className="text-xs text-muted-foreground">{job.message}</p>
+                {job.error && <p role="alert" className="text-xs text-destructive">{job.error}</p>}
+                {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+                {job.results?.length > 0 && <div className="grid justify-items-start gap-2">
+                  {job.results.map((result, index) => {
+                    const panelsUrl = `/?${new URLSearchParams({ series: result.series, chapter: result.first_chapter })}#panels`;
+                    return <Button key={index} asChild size="sm" variant="outline">
+                      <a href={panelsUrl}>Open {result.series} · {result.first_chapter} in Panels</a>
+                    </Button>;
+                  })}
+                </div>}
+              </section>
+            )}
+            {!job && error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+          </CardContent>
+          <Separator />
+          <CardFooter className="grid gap-2 p-4">
+            <Button form="chapter-prepare-form" type="submit" className="w-full"
+              disabled={running || starting || entries.some(entry => !entry.url.trim())}>
+              {starting ? "Starting…" : running ? "Preparing queue…" : "Download & Prepare"}
+            </Button>
+            <Button type="button" variant="outline" className="w-full" onClick={openFolder}>Open downloads</Button>
+            {running && job.stage === "download" && job.can_cancel_download !== false && <Button type="button" size="sm" variant="ghost" disabled={cancelling} onClick={cancelDownload}>
+              {cancelling ? "Cancelling…" : "Cancel download"}
+            </Button>}
+          </CardFooter>
+        </Card>
+      </div>
     </div>
   );
 }

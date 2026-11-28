@@ -1,10 +1,24 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { BookOpenText, Clapperboard, Download, PanelsTopLeft, Power, Radio } from "lucide-react";
+import { Button } from "./ui/button";
 import { ChapterBatch } from "./chapter-batch.jsx";
 import { ChapterWorkflow } from "./chapter-workflow.jsx";
-import { Backup } from "./backup.jsx";
-import { Button } from "./ui/button";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarSeparator,
+  SidebarTrigger,
+  useSidebar,
+} from "./ui/sidebar.tsx";
 import { Narration } from "./narration.jsx";
 import { RecapPreview } from "./recap-preview.jsx";
 import { Panels } from "./panels.jsx";
@@ -16,6 +30,14 @@ import { SystemControl } from "./system-control.jsx";
 
 const workspaceClass = "min-w-0 flex-1 px-1 py-4 sm:px-5 sm:py-6";
 
+const primarySections = [
+  { href: "#downloader", label: "Download & Prepare", icon: Download },
+  { href: "#panels", label: "Panels", icon: PanelsTopLeft },
+  { href: "#narration", label: "Narration", icon: Radio },
+  { href: "#preview", label: "Preview", icon: Clapperboard },
+  { href: "#shorts", label: "Shorts", icon: Clapperboard },
+];
+
 function subscribeToStep(callback) {
   window.addEventListener("hashchange", callback);
   return () => window.removeEventListener("hashchange", callback);
@@ -24,7 +46,65 @@ function subscribeToStep(callback) {
 function currentStep() {
   const hash = window.location.hash;
   if (["#gemini-handoff", "#enzo-audio", "#short-video"].includes(hash)) return "#shorts";
-  return ["#panels", "#narration", "#preview", "#shorts", "#backup", "#system"].includes(hash) ? hash : "#downloader";
+  return ["#panels", "#narration", "#preview", "#shorts", "#system"].includes(hash) ? hash : "#downloader";
+}
+
+function WorkflowSidebar({ step }) {
+  const { isMobile, setOpenMobile } = useSidebar();
+  const systemSelected = step === "#system";
+  const closeMobile = () => { if (isMobile) setOpenMobile(false); };
+
+  return (
+    <Sidebar collapsible="icon" variant="floating" aria-label="Bliss workflow navigation">
+      <SidebarHeader>
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton asChild size="lg" tooltip="Bliss" className="justify-center">
+              <a href="#downloader" aria-label="Bliss — Download & Prepare" onClick={closeMobile}>
+                <BookOpenText aria-hidden="true" />
+                <span className="group-data-[collapsible=icon]:hidden">Bliss</span>
+              </a>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarHeader>
+      <SidebarContent>
+        <SidebarGroup className="px-2 py-1">
+          <SidebarMenu aria-label="Workflow">
+            {primarySections.map(({ href, label, icon: Icon }) => {
+              const active = step === href;
+              return (
+                <SidebarMenuItem key={href}>
+                  <SidebarMenuButton asChild isActive={active} tooltip={label}
+                    className="h-10 justify-center rounded-full data-[active=true]:bg-white data-[active=true]:text-neutral-950 data-[active=true]:hover:bg-white group-data-[collapsible=icon]:size-8!">
+                    <a href={href} aria-label={label} aria-current={active ? "page" : undefined} onClick={closeMobile}>
+                      <Icon aria-hidden="true" />
+                      <span className="group-data-[collapsible=icon]:hidden">{label}</span>
+                    </a>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              );
+            })}
+          </SidebarMenu>
+        </SidebarGroup>
+        <div className="mt-auto"><WorkflowActivity /></div>
+      </SidebarContent>
+      <SidebarFooter className="gap-2">
+        <SidebarSeparator />
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton asChild isActive={systemSelected} tooltip="System & Stop"
+              className="h-10 justify-center rounded-full data-[active=true]:bg-white data-[active=true]:text-neutral-950 data-[active=true]:hover:bg-white group-data-[collapsible=icon]:size-8!">
+              <a href="#system" aria-label="System & Stop" aria-current={systemSelected ? "page" : undefined} onClick={closeMobile}>
+                <Power aria-hidden="true" />
+                <span className="group-data-[collapsible=icon]:hidden">System &amp; Stop</span>
+              </a>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarFooter>
+    </Sidebar>
+  );
 }
 
 function DownloaderLayout() {
@@ -45,7 +125,6 @@ function DownloaderLayout() {
       "#narration": "Narration",
       "#preview": "Preview",
       "#shorts": "Shorts",
-      "#backup": "Backup",
       "#system": "System & Stop",
     };
     document.title = `${pageNames[step] || "Downloader"} | Bliss`;
@@ -54,39 +133,18 @@ function DownloaderLayout() {
   const previewSelected = step === "#preview";
   const narrationSelected = step === "#narration";
   const shortsSelected = step === "#shorts";
-  const backupSelected = step === "#backup";
   const systemSelected = step === "#system";
 
   return (
-    <>
-      <aside className="w-32 shrink-0 rounded-2xl border border-white/10 bg-neutral-950/90 p-2 backdrop-blur-xl sm:w-48 sm:p-3">
-        <div className="px-2.5 py-3 text-sm font-semibold">Bliss</div>
-        <nav aria-label="Workflow" className="grid gap-1">
-          <Button asChild variant={step === "#downloader" ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#downloader" aria-current={step === "#downloader" ? "page" : undefined}>Download &amp; Prepare</a>
-          </Button>
-          <Button asChild variant={panelsSelected ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#panels" aria-current={panelsSelected ? "page" : undefined}>Panels</a>
-          </Button>
-          <Button asChild variant={narrationSelected ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#narration" aria-current={narrationSelected ? "page" : undefined}>Narration</a>
-          </Button>
-          <Button asChild variant={previewSelected ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#preview" aria-current={previewSelected ? "page" : undefined}>Preview</a>
-          </Button>
-          <Button asChild variant={shortsSelected ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#shorts" aria-current={shortsSelected ? "page" : undefined}>Shorts</a>
-          </Button>
-          <Button asChild variant={backupSelected ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#backup" aria-current={backupSelected ? "page" : undefined}>Backup</a>
-          </Button>
-          <Button asChild variant={systemSelected ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#system" aria-current={systemSelected ? "page" : undefined}>System &amp; Stop</a>
-          </Button>
-        </nav>
-        <WorkflowActivity />
-      </aside>
-      <main hidden={step !== "#downloader"} aria-label="Download and prepare" className={workspaceClass}>
+    <SidebarProvider defaultOpen={false} className={step === "#downloader"
+      ? "min-h-0 h-[calc(100dvh-1rem)] sm:h-[calc(100dvh-1.5rem)]"
+      : "min-h-dvh"}>
+      <WorkflowSidebar step={step} />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex h-10 shrink-0 items-center px-1 md:hidden">
+          <SidebarTrigger aria-label="Open workflow navigation" />
+        </header>
+      <main hidden={step !== "#downloader"} aria-label="Download and prepare" className={`${workspaceClass} flex flex-col`}>
         <ChapterWorkflow />
       </main>
       <main hidden={!panelsSelected} aria-label="Panels" className={`${workspaceClass} h-[calc(100dvh-4rem)] sm:h-[calc(100dvh-4.5rem)]`}>
@@ -134,14 +192,9 @@ function DownloaderLayout() {
           </section>
         </main>
       )}
-      {backupSelected && (
-        <main aria-label="Backup" className={workspaceClass}>
-          <div className="mb-3"><ChapterBatch section="backup" /></div>
-          <Backup />
-        </main>
-      )}
       {systemSelected && <main aria-label="System and stop Bliss" className={workspaceClass}><SystemControl /></main>}
-    </>
+      </div>
+    </SidebarProvider>
   );
 }
 

@@ -125,7 +125,7 @@ export function SystemControl() {
             </ul>
             {status?.active?.length > 0 && <p>Unfinished tasks stop immediately. Downloaded chapters and completed files remain saved.</p>}
             {!status?.active?.length && <p>No chapter task is active. Bliss itself will close and release its memory.</p>}
-            <p>If a backup or renumber operation is in the middle of moving files, Bliss may need recovery when reopened.</p>
+            <p>If a renumber operation is in the middle of moving files, Bliss may need recovery when reopened.</p>
           </div>
           <div className="flex flex-wrap justify-end gap-2">
             <Button type="button" variant="outline" disabled={stopping} onClick={() => setConfirming(false)}>Go back</Button>

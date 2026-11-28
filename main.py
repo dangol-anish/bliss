@@ -16,9 +16,8 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from chapter_backup import move_backup
 from chapter_operations import ChapterOperations
-from desktop import choose_backup_folder, open_folder
+from desktop import open_folder
 import narration
 import workflow_activity
 from studio_bridge import connection_view, local_request
@@ -119,7 +118,7 @@ def system_status(response: Response):
     connection = connection_view()
     services = [
         {"name": "Bliss background server", "state": "running",
-         "details": "Runs downloads, panel work, narration, previews, Shorts, and backups."},
+         "details": "Runs downloads, panel work, narration, previews, and Shorts."},
         {"name": "Mac keep-awake helper", "state": "launcher-managed",
          "details": "Open Bliss starts caffeinate to keep the Mac awake; the display may sleep."},
         {"name": "Narration browser connection",
@@ -305,23 +304,6 @@ def open_download_folder(request: OpenFolderRequest):
 class ChapterSelection(BaseModel):
     series: str
     chapter: str
-
-
-class ChapterRange(ChapterSelection):
-    end_chapter: str | None = None
-    progress_id: UUID | None = None
-
-
-def selected_chapters(request):
-    start = chapter_folder(DOWNLOADS, request.series, request.chapter)
-    end = chapter_folder(DOWNLOADS, request.series, request.end_chapter or request.chapter)
-    chapters = [folder for folder in directories(start.parent) if chapter_images(folder)]
-    if start not in chapters or end not in chapters:
-        raise ValueError("Choose chapters that contain images.")
-    first, last = chapters.index(start), chapters.index(end)
-    if first > last:
-        raise ValueError("Choose an end chapter at or after the start chapter.")
-    return chapters[first:last + 1]
 
 
 @app.get("/api/stitch/series")
@@ -534,66 +516,6 @@ def run_panel_split_job(progress_id, request):
         update_panel_split_job(progress_id, status="failed", stage="failed",
                                message="Panel edits were saved, but splitting failed",
                                error=detail or "Could not split this chapter.")
-
-
-class BackupBatch(BaseModel):
-    entries: list[ChapterRange] = Field(min_length=1)
-
-
-@app.post("/api/backup/create")
-@workflow_activity.track("backup", "Backing up chapters")
-def backup_chapters(body: ChapterRange, request: Request):
-    result = run_backup([body], request)
-    return result[0] if isinstance(result, list) else result
-
-
-@app.post("/api/backup/batch")
-@workflow_activity.track("backup", "Backing up chapters")
-def backup_batch(body: BackupBatch, request: Request):
-    return run_backup(body.entries, request)
-
-
-def run_backup(entries, request):
-    local_request(request)
-    try:
-        choice = choose_backup_folder()
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise HTTPException(500, "Could not open the destination picker.") from exc
-    if not choice:
-        return Response(status_code=204)
-    destination = Path(choice).resolve()
-    if destination.is_relative_to(DOWNLOADS.resolve()):
-        raise HTTPException(400, "Choose a folder outside Bliss downloads.")
-    chapter_operations.acquire("backing up chapters")
-    try:
-        with narration.state_lock:
-            if narration.active and narration.active["running"]:
-                raise HTTPException(409, "Wait for the current narration to finish.")
-            selections = [selected_chapters(entry) for entry in entries]
-            seen = set()
-            for chapters in selections:
-                if seen.intersection(chapters):
-                    raise ValueError("Backup ranges overlap. Select each chapter once.")
-                seen.update(chapters)
-            results = []
-            for entry, chapters in zip(entries, selections):
-                try:
-                    target, checkpoint = move_backup(chapters, destination)
-                except (ValueError, OSError) as exc:
-                    raise ValueError(f"{entry.series}: {exc} ({len(results)} archives completed.)") from exc
-                results.append({"file": target.name, "location": str(target.parent), "checkpoint": checkpoint})
-        return results
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    except OSError as exc:
-        logging.exception("Could not archive the selected chapters")
-        if exc.errno == errno.ENOSPC:
-            message = "Your Mac is out of storage space. Free some space, then check the Backup page before trying again."
-        else:
-            message = "Bliss could not finish the backup. Check the Backup page and destination folder before trying again."
-        raise HTTPException(500, message) from exc
-    finally:
-        chapter_operations.release()
 
 
 def update_chapter_workflow(progress_id, *, stage=None, message=None,
