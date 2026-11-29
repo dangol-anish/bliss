@@ -31,10 +31,10 @@ export function ChapterBatch({ section, buttonLabel = "Batch", disabled = false,
     try {
       const next = await batchRequest(`/api/${config.catalog}/series`);
       setCatalog(next);
-      setRows(current => current.map(row => {
+      setRows(current => current.map((row, index) => {
         const chapters = next.find(item => item.name === row.series)?.chapters;
         if (!chapters) return {
-          ...row, series: section === "preview" && row.id === 0 ? next[0]?.name ?? "" : "",
+          ...row, series: section === "preview" && index === 0 ? next.find(item => item.chapters.length)?.name ?? "" : "",
           chapter: "", end_chapter: "",
         };
         if (!chapters.includes(row.chapter)) return { ...row, chapter: "", end_chapter: "" };
@@ -187,23 +187,23 @@ export function ChapterBatch({ section, buttonLabel = "Batch", disabled = false,
             <div className="grid min-w-0 gap-1.5">
               <Label htmlFor={`${id}-series`} className="text-xs text-muted-foreground">Series</Label>
               <Select value={row.series} disabled={busy || disabled} onValueChange={value => update(row.id, { series: value, chapter: "", end_chapter: "" })}>
-                <SelectTrigger id={`${id}-series`} aria-label="Series"><SelectValue placeholder="Choose series" /></SelectTrigger>
+                <SelectTrigger id={`${id}-series`} aria-label="Series"><SelectValue placeholder="Choose series">{entry?.name}</SelectValue></SelectTrigger>
                 <SelectContent>{catalog.map(item => <SelectItem key={item.name} value={item.name}>{item.name}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             <div className="grid min-w-0 gap-1.5">
-              <Label htmlFor={`${id}-from`} className="text-xs text-muted-foreground">From</Label>
+              <Label htmlFor={`${id}-from`} className="text-xs text-muted-foreground">From chapter</Label>
               <Select value={row.chapter} disabled={busy || disabled || !row.series}
                 onValueChange={value => update(row.id, { chapter: value, end_chapter: "" })}>
-                <SelectTrigger id={`${id}-from`} aria-label="From chapter"><SelectValue placeholder="First" /></SelectTrigger>
+                <SelectTrigger id={`${id}-from`}><SelectValue placeholder="Choose chapter" /></SelectTrigger>
                 <SelectContent>{chapters.map(name => <SelectItem key={name} value={name}>{name}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             <div className="grid min-w-0 gap-1.5">
-              <Label htmlFor={`${id}-to`} className="text-xs text-muted-foreground">To (optional)</Label>
+              <Label htmlFor={`${id}-to`} className="text-xs text-muted-foreground">To chapter (optional)</Label>
               <Select value={row.end_chapter} disabled={busy || disabled || !row.chapter}
                 onValueChange={value => update(row.id, { end_chapter: value })}>
-        <SelectTrigger id={`${id}-to`} aria-label="To chapter"><SelectValue placeholder={row.chapter ? "Same chapter" : "Last"} /></SelectTrigger>
+                <SelectTrigger id={`${id}-to`}><SelectValue placeholder={row.chapter ? "Same as From" : "Choose From first"} /></SelectTrigger>
                 <SelectContent>{(row.chapter ? range.slice(range.indexOf(row.chapter)) : []).map(name => <SelectItem key={name} value={name}>{name}</SelectItem>)}</SelectContent>
               </Select>
             </div>
