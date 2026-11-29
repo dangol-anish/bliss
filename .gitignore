@@ -8,7 +8,12 @@ __pycache__/
 node_modules/
 /frontend/dist/
 /data/
-/models/
+/assets/models/
+/assets/models.zip
+/assets/audio/episode-one-bell.mp3
+/assets/bliss-logo.png
+/assets/youtube-modern-subscribe-1920x1080.mp4
+/Bliss-assets.zip
 *.pt
 *.pth
 *.onnx

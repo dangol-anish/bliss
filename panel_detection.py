@@ -2,8 +2,10 @@
 from copy import deepcopy
 from functools import lru_cache
 import logging
+import os
 import re
 import sys
+import tempfile
 
 
 from image_stitch import PAGE_WIDTH
@@ -213,8 +215,15 @@ def load_models(folder):
         *weights, folder / "character-face-efficientdet-c2.pth", folder / "animecv" / "__init__.py",
         folder / "bounding_box" / "__init__.py",
     ]):
-        raise ValueError("Install the two panel models and the D2 head detector in the Bliss models folder.")
+        raise ValueError("Install the panel model assets under assets/models.")
     try:
+        # Keep Ultralytics settings in a writable per-user temp location rather
+        # than its potentially read-only home default or the Bliss checkout.
+        os.environ.setdefault(
+            "YOLO_CONFIG_DIR",
+            os.path.join(tempfile.gettempdir(), "Bliss", "Ultralytics"),
+        )
+        os.makedirs(os.environ["YOLO_CONFIG_DIR"], exist_ok=True)
         import torch
         from ultralytics import YOLO
         from rapidocr_onnxruntime import RapidOCR

@@ -24,14 +24,14 @@ Open [Bliss](http://127.0.0.1:8000/) in your browser. Paste a series link and op
 
 Use `npm run dev:css` to rebuild CSS as you edit the frontend. The frontend uses shadcn/ui components, Tailwind, and JavaScript for the downloader. Run `npm run build:js` after editing frontend scripts or components. The backend uses FastAPI and Uvicorn.
 
-Install the detector runtime with `uv sync --locked --extra detection`. The PyTorch and Ultralytics versions match the earlier crop experiments. Keep local model weights in `models/` and chapter files, crops, narration, and renders in `data/`. Both directories are ignored by Git.
+Runtime assets live in one `assets/` folder, including panel models, brand media, the sidebar logo, and the Episode 1 sound. Chapter downloads, crops, narration, and renders remain in `data/`; they are user library/output, not app assets. See `assets/README.md` for the local transfer bundle.
 
 ## Panel review
 
-Install the detection extra, then put the WTN model files and their matching D2 runtime in `models/`:
+Install the detection extra with `uv sync --locked --extra detection`. Then restore the panel model bundle into `assets/`. Bliss expects:
 
 ```text
-models/
+assets/models/
   Manhwa Style.pt
   Manhua Style.pt
   character-face-efficientdet-c2.pth
@@ -39,7 +39,7 @@ models/
   bounding_box/
 ```
 
-The `animecv` folder includes its bundled EfficientDet code. Use the matching local runtime and weights from the WTN crop experiments. Both YOLO panel models run on CPU. D2 uses Metal on supported Macs and CUDA on Windows when CUDA-enabled PyTorch detects an NVIDIA GPU. D2 falls back to CPU if acceleration is unavailable or fails.
+The `animecv` folder includes its matching EfficientDet code. The local transfer archive is `assets/models.zip`; extract it into `assets/` so its `models/` folder lands at `assets/models/`. When transferring Bliss, copy the complete `assets/` folder alongside the GitHub checkout. The local model bundle is excluded from Git; copy the `assets/` folder separately because it contains large model files. Both YOLO panel models run on CPU. D2 uses Metal on supported Macs and CUDA on Windows when CUDA-enabled PyTorch detects an NVIDIA GPU. D2 falls back to CPU if acceleration is unavailable or fails.
 
 For NVIDIA acceleration on Windows, run the detector setup first, then install the matching CUDA build into the project environment. For example, for a driver and GPU that support CUDA 12.8:
 
@@ -64,8 +64,8 @@ Select a chapter and choose **Start Narration** to send its saved images to AI S
 
 Install FFmpeg (including ffprobe), then open **Preview** and select a chapter with a saved narration checkpoint. **Generate Preview** uses Edge TTS online for Steffan at 1.2× and saves the voiceover and word timings locally for reuse. Play the resulting MP4 in Bliss or choose **Download** to save a copy.
 
-Episode 1 opens with [Bell Notification by ALEXIS_GAMING_CAM](https://pixabay.com/sound-effects/film-special-effects-bell-notification-337658/), under the Pixabay Content License. Save it locally as `data/episode-one-bell.mp3`. When moving Bliss to another computer, copy this file into that checkout's `data` folder.
+Episode 1 opens with [Bell Notification by ALEXIS_GAMING_CAM](https://pixabay.com/sound-effects/film-special-effects-bell-notification-337658/), under the Pixabay Content License. It lives at `assets/audio/episode-one-bell.mp3`; copy the `assets/` folder when moving Bliss to another computer.
 
 ## Shorts
 
-Once narration is saved, open **Shorts**, choose a series and chapter range, and click **Generate Short**. Connect the Bliss Narration extension to AI Studio first. Gemini picks one story from the saved narration and writes it against the selected panel crops. Bliss validates the cut cues and renders a 9:16 preview with Steffan at 1.2×. Review the script and cues in Bliss, then use **Download** to save the MP4.
+Once narration is saved, open **Shorts**, choose a series and chapter range, and click **Generate Short**. Connect the Bliss Narration extension to AI Studio first. Gemini picks one story from the saved narration and writes it against the selected panel crops. Bliss validates the cut cues, renders a 9:16 preview with Steffan at 1.2×, and adds the bundled subscribe animation. Review the script and cues in Bliss, then use **Download** to save the MP4.

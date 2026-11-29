@@ -12,10 +12,12 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from PIL import Image, ImageDraw
 
+from app_assets import SUBSCRIBE_ANIMATION
 import narration
 import studio_bridge
 from panel_review import open_strip, read_review
 from recap_preview import chapter_range, render
+from subscribe_overlay import SHORT_START_SECONDS, apply_subscribe_overlay
 
 VERTICAL = (720, 1280)
 STRING = {"type": "string"}
@@ -246,7 +248,7 @@ def install(app, downloads, lock):
 
     def target_for(selection):
         sources, notes = collect(downloads, selection)
-        key = narration.digest(["short", 2, selection.model_dump(), list(sources.values())[0][0].parent.name,
+        key = narration.digest(["short", 3, selection.model_dump(), list(sources.values())[0][0].parent.name,
                                 [entry[1:] for entry in sources.values()]])
         folder = next(iter(sources.values()))[0]
         return sources, notes, folder / "Shorts" / key
@@ -275,6 +277,14 @@ def install(app, downloads, lock):
                     update(message="Rendering Short", percent=percent)
                 render(None, None, beats, target / "short.mp4", progress, size=VERTICAL, panel_image=crop,
                        continuous_motion=False)
+            try:
+                apply_subscribe_overlay(target / "short.mp4", start_seconds=SHORT_START_SECONDS,
+                                        size=VERTICAL, vertical=True, cancel_event=stop)
+                if stop.is_set():
+                    raise InterruptedError
+            except BaseException:
+                (target / "short.mp4").unlink(missing_ok=True)
+                raise
             temporary = target / "script.tmp"
             payload = short.model_dump()
             payload["chapters"] = {prefix: source[0].name for prefix, source in sources.items()}
@@ -298,6 +308,8 @@ def install(app, downloads, lock):
     @app.post("/api/shorts/start")
     def start(selection: Selection, request: Request):
         studio_bridge.local_request(request)
+        if not SUBSCRIBE_ANIMATION.is_file():
+            raise HTTPException(503, "Restore the subscribe animation in assets before generating a Short.")
         try:
             sources, notes, target = target_for(selection)
         except (OSError, ValueError) as error:

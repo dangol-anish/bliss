@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
+from app_assets import EPISODE_ONE_BELL, WATERMARK_FONT
 from narration import accepted_selection, digest
 from panel_review import latest_strip, open_strip, read_review
 from renumber import chapter_folder, chapter_images, directories
@@ -27,7 +28,7 @@ VOICE = "en-US-SteffanNeural"
 SPEED = 1.2
 FPS = 30
 SIZE = (1280, 720)
-BELL = Path(__file__).resolve().parent / "data" / "episode-one-bell.mp3"
+BELL = EPISODE_ONE_BELL
 MOVES = ("left", "right", "in", "up", "out", "down", "right", "up", "left", "out", "down", "in")
 SLIDES = {"left": (-110, 0), "right": (110, 0), "up": (0, -65), "down": (0, 65)}
 RENDER_VERSION = 10
@@ -151,7 +152,7 @@ def panel_layers(crop, size=SIZE):
 @lru_cache(maxsize=1)
 def watermark_overlay():
     try:
-        font = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial Bold.ttf", 22)
+        font = ImageFont.truetype(str(WATERMARK_FONT), 22)
     except OSError:
         font = ImageFont.load_default(size=22)
     overlay = Image.new("RGBA", (280, 44))
@@ -207,7 +208,7 @@ def render(folder, source, beats, target, report, *, opening_bell=False, size=SI
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise ValueError("Install FFmpeg to generate a preview.")
     if opening_bell and not BELL.is_file():
-        raise ValueError("Copy episode-one-bell.mp3 into the Bliss data folder to render Episode 1.")
+        raise ValueError("Restore assets/audio/episode-one-bell.mp3 to render Episode 1.")
     script, cues = spoken_track(beats)
     report(5)
     audio, words = audio_track(target.parent, script)

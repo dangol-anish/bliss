@@ -79,7 +79,10 @@ function DownloaderLayout() {
   return (
     <>
       <aside className="w-32 shrink-0 rounded-2xl border border-white/10 bg-neutral-950/90 p-2 backdrop-blur-xl sm:w-48 sm:p-3">
-        <div className="px-2.5 py-3 text-sm font-semibold">Bliss</div>
+        <div className="flex items-center gap-2.5 px-2.5 py-3 text-sm font-semibold">
+          <img src="/app-assets/bliss-logo.png" alt="" className="size-7 object-contain" />
+          <span>Bliss</span>
+        </div>
         <nav aria-label="Workflow" className="grid gap-1">
           <Button asChild variant={step === "#downloader" ? "secondary" : "ghost"} className="w-full justify-start">
             <a href="#downloader" aria-current={step === "#downloader" ? "page" : undefined}>Downloader</a>

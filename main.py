@@ -4,9 +4,11 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from app_assets import BLISS_LOGO, MODEL_ASSETS
 from chapter_backup import move_backup
 from chapter_operations import ChapterOperations
 from desktop import choose_backup_folder, open_folder
@@ -379,7 +381,7 @@ def panel_detect(request: PanelDetection):
             prior = read_review(folder, source)
             if prior is not None:
                 return panel_metadata(strip, source, prior)
-            boxes = detect_panels(strip, ROOT / "models", report)
+            boxes = detect_panels(strip, MODEL_ASSETS, report)
             save_review(folder, source, boxes)
             report(100)
             return panel_metadata(strip, source, boxes)
@@ -534,4 +536,11 @@ def run_backup(entries, request):
 install_narration(app, DOWNLOADS)
 install_preview(app, DOWNLOADS, lock=chapter_operations)
 install_shorts(app, DOWNLOADS, lock=chapter_operations)
+
+
+@app.get("/app-assets/bliss-logo.png")
+def bliss_logo():
+    return FileResponse(BLISS_LOGO, media_type="image/png")
+
+
 app.mount("/", StaticFiles(directory=ROOT / "frontend", html=True))
