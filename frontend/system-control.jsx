@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { apiRequest } from "./api.js";
 import { Button } from "./ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
+import { Separator } from "./ui/separator";
 
 export function SystemControl() {
   const [status, setStatus] = useState(null);
@@ -61,76 +63,62 @@ export function SystemControl() {
   }
 
   return (
-    <section className="grid max-w-2xl gap-5">
-      <header className="grid gap-1">
-        <h1 className="text-2xl font-semibold">Bliss background work</h1>
-        <p className="text-sm text-muted-foreground">
-          See what Bliss is running. Stop Bliss closes its local server and ends unfinished work to free the Mac's memory.
-        </p>
-      </header>
-
-      {error && <p role="alert" className="rounded-lg border border-red-900 bg-red-950/40 p-3 text-sm">{error}</p>}
-      {stopping && <p role="status" className="rounded-lg border border-amber-700 bg-amber-950/30 p-3 text-sm">
-        Bliss is stopping. Reopen Bliss with <strong>Open Bliss.command</strong> when you want to use it again.
+    <section className="grid content-start gap-3">
+      <h1 className="text-xl font-semibold leading-tight">System</h1>
+      {error && !stopping && <p role="alert" className="text-sm text-muted-foreground">{error}</p>}
+      {stopping && <p role="status" className="text-sm text-muted-foreground">
+        Bliss is stopping. Use your Bliss launcher to reopen it.
       </p>}
+      <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1.65fr)_minmax(18rem,0.85fr)]">
+        <Card className="min-w-0 gap-0 border-0 bg-neutral-950/50 py-0 text-foreground shadow-none">
+          <CardHeader className="gap-1 px-4 py-4">
+            <CardTitle className="text-base">Services</CardTitle>
+          </CardHeader>
+          <Separator />
+          <CardContent className="p-4">
+            {!status && <p className="text-sm text-muted-foreground">Checking Bliss…</p>}
+            {status && <ul className="divide-y divide-white/10">{status.services.map((service, index) => (
+              <li key={`${service.name}-${index}`} className="flex flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0">
+                <span className="text-sm font-medium">{service.name}</span>
+                <span className="text-xs capitalize text-muted-foreground">{service.state.replaceAll("-", " ")}</span>
+              </li>
+            ))}</ul>}
+          </CardContent>
+        </Card>
 
-      <div className="grid gap-2 rounded-xl border border-white/10 p-4">
-        <h2 className="font-medium">Services</h2>
-        {!status && <p className="text-sm text-muted-foreground">Checking Bliss…</p>}
-        {status?.services.map((service, index) => (
-          <div key={`${service.name}-${index}`} className="grid gap-1 border-t border-white/10 pt-3 first:border-0 first:pt-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-medium">{service.name}</span>
-              <span className="rounded bg-white/10 px-2 py-0.5 text-xs capitalize text-muted-foreground">{service.state}</span>
-            </div>
-            <p className="text-sm text-muted-foreground">{service.details}</p>
-          </div>
-        ))}
-      </div>
-
-      <div className="grid gap-2 rounded-xl border border-white/10 p-4">
-        <h2 className="font-medium">Current work</h2>
-        {!status?.active?.length
-          ? <p className="text-sm text-muted-foreground">No Bliss tasks are running right now.</p>
-          : <ul className="grid gap-2">{status.active.map((item, index) => (
-            <li key={`${item.id}-${index}`} className="rounded-lg bg-white/5 p-3 text-sm">
-              <span className="font-medium">{item.label}</span>
-              {(item.series || item.chapter) && <span className="block text-muted-foreground">{[item.series, item.chapter].filter(Boolean).join(" · ")}</span>}
-              {Number.isInteger(item.percent) && <span className="block text-muted-foreground">{item.percent}% complete</span>}
-            </li>
-          ))}</ul>}
-      </div>
-
-      <div className="grid gap-2 rounded-xl border border-red-900/70 bg-red-950/20 p-4">
-        <h2 className="font-medium">Stop Bliss</h2>
-        <p className="text-sm text-muted-foreground">
-          This stops the Bliss server, video encoders, downloads, narration, and other unfinished Bliss work. The browser extension itself stays installed; it will disconnect. If stopped during a file move, the next launch may ask you to recover that work.
-        </p>
-        <Button type="button" variant="destructive" className="justify-self-start" disabled={!status || checking || stopping}
-          onClick={reviewStop}>
-          {checking ? "Checking what is running…" : "Review services before stopping"}
-        </Button>
+        <Card className="min-w-0 gap-0 border-0 bg-neutral-950/50 py-0 text-foreground shadow-none">
+          <CardHeader className="gap-1 px-4 py-4">
+            <CardTitle className="text-base">Current work</CardTitle>
+          </CardHeader>
+          <Separator />
+          <CardContent className="grid gap-3 p-4">
+            {!status ? <p className="text-sm text-muted-foreground">Checking…</p>
+              : !status.active?.length ? <p className="text-sm text-muted-foreground">No active tasks</p>
+              : <ul className="divide-y divide-white/10">{status.active.map((item, index) => (
+                <li key={`${item.id}-${index}`} className="grid gap-1 py-2.5 text-sm first:pt-0 last:pb-0">
+                  <span className="font-medium">{item.label}</span>
+                  {(item.series || item.chapter) && <span className="text-xs text-muted-foreground">{[item.series, item.chapter].filter(Boolean).join(" · ")}</span>}
+                  {Number.isInteger(item.percent) && <span className="text-xs text-muted-foreground">{item.percent}% complete</span>}
+                </li>
+              ))}</ul>}
+            <Button type="button" variant="destructive" disabled={!status || checking || stopping} onClick={reviewStop}>
+              {checking ? "Checking…" : "Stop Bliss"}
+            </Button>
+          </CardContent>
+        </Card>
       </div>
 
       {confirming && <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-4">
         <section role="alertdialog" aria-modal="true" aria-labelledby="stop-confirm-title" aria-describedby="stop-confirm-description"
           className="grid w-full max-w-lg gap-4 rounded-xl border border-white/15 bg-neutral-950 p-5 shadow-2xl">
-          <h2 id="stop-confirm-title" className="text-lg font-semibold">Stop all Bliss work?</h2>
-          <div id="stop-confirm-description" className="grid gap-2 text-sm text-muted-foreground">
-            <p>Bliss currently reports these services:</p>
-            <ul className="list-disc space-y-1 pl-5">
-              {status?.services.map((service, index) => <li key={`${service.name}-${index}`}>
-                <strong className="text-foreground">{service.name} — {service.state}.</strong> {service.details}
-              </li>)}
-            </ul>
-            {status?.active?.length > 0 && <p>Unfinished tasks stop immediately. Downloaded chapters and completed files remain saved.</p>}
-            {!status?.active?.length && <p>No chapter task is active. Bliss itself will close and release its memory.</p>}
-            <p>If a renumber operation is in the middle of moving files, Bliss may need recovery when reopened.</p>
-          </div>
+          <h2 id="stop-confirm-title" className="text-lg font-semibold">Stop Bliss?</h2>
+          <p id="stop-confirm-description" className="text-sm text-muted-foreground">
+            Bliss will close and any unfinished work will stop.
+          </p>
           <div className="flex flex-wrap justify-end gap-2">
-            <Button type="button" variant="outline" disabled={stopping} onClick={() => setConfirming(false)}>Go back</Button>
-            <Button type="button" variant="destructive" disabled={stopping} onClick={stopBliss}>
-              {stopping ? "Stopping Bliss…" : "OK, stop Bliss"}
+            <Button type="button" variant="outline" disabled={stopping} onClick={() => setConfirming(false)}>Cancel</Button>
+            <Button type="button" variant="destructive" className="hover:bg-[#dc2626] hover:text-white dark:hover:bg-[#dc2626]" disabled={stopping} onClick={stopBliss}>
+              {stopping ? "Stopping Bliss…" : "Stop Bliss"}
             </Button>
           </div>
         </section>

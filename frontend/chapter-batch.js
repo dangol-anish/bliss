@@ -40,7 +40,7 @@ export const batchSections = {
   preview: { catalog: "preview", actions: [["render", "Render Previews"]] },
 };
 
-export async function runBatchItem(action, item, settings, report, stopped) {
+export async function runBatchItem(action, item, report, stopped) {
   const query = new URLSearchParams(item);
   switch (action) {
     case "render": {
@@ -50,14 +50,14 @@ export async function runBatchItem(action, item, settings, report, stopped) {
         await runWithProgress("/api/preview/generate", { ...item, key: details.key }, "/api/preview/progress", report);
       }
       query.set("preview", details.key);
-      return { watch: `/?${query}#preview`, download: `/api/preview/video/${details.key}?${new URLSearchParams(item)}&download=true` };
+      return { ...item, watch: `/?${query}#preview`, download: `/api/preview/video/${details.key}?${new URLSearchParams(item)}&download=true` };
     }
     case "narrate": {
       const details = await batchRequest(`/api/narration/chapter?${query}`);
       if (details.accepted || stopped()) return;
       const selection = { ...item, key: details.key, revision: details.revision };
       await batchRequest("/api/narration/start", {
-        ...selection, retry: details.submitted, review: settings.reviewChapters,
+        ...selection, retry: details.submitted, review: false,
       });
       while (true) {
         if (stopped()) {

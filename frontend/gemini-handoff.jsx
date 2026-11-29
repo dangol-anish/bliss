@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import baseSchema from "../prompts/gemini_short_handoff.schema.json";
-import { ChapterSelect } from "./chapter-select.jsx";
+import { Copy } from "lucide-react";
+import { ShortsCard, ShortsIcon, ShortsSelect, shortsColumns } from "./shorts-layout.jsx";
+import { SelectItem } from "./ui/select";
+import { Textarea } from "./ui/textarea";
 import { Button } from "./ui/button";
 import { Label } from "./ui/label";
 import { toast } from "./notifications.js";
 import { apiRequest } from "./api.js";
 
-const areaStyle = "min-h-48 w-full rounded-md border border-white/15 bg-transparent p-3 text-sm leading-relaxed";
+const areaStyle = "min-h-28 max-h-[50dvh] font-mono text-xs";
 const draftKey = "bliss.geminiHandoff.draft.v2";
 const transcriptFolder = "reference_transcripts/";
 const stages = [
@@ -37,7 +40,6 @@ function initialDraft() {
       endChapter: typeof saved.endChapter === "string" ? saved.endChapter : "",
       handoff,
       replies,
-      mergedJson: handoff && typeof saved.mergedJson === "string" ? saved.mergedJson : "",
       validatedJson: handoff && typeof saved.validatedJson === "string" ? saved.validatedJson : "",
       repairPrompt: handoff && typeof saved.repairPrompt === "string" ? saved.repairPrompt : "",
       repairShort: handoff && typeof saved.repairShort === "string" ? saved.repairShort : "",
@@ -55,11 +57,9 @@ export function GeminiHandoff() {
   const [endChapter, setEndChapter] = useState(() => draft?.endChapter || "");
   const [handoff, setHandoff] = useState(() => draft?.handoff || null);
   const [replies, setReplies] = useState(() => draft?.replies || []);
-  const [mergedJson, setMergedJson] = useState(() => draft?.mergedJson || "");
   const [validatedJson, setValidatedJson] = useState(() => draft?.validatedJson || "");
   const [repairPrompt, setRepairPrompt] = useState(() => draft?.repairPrompt || "");
   const [repairShort, setRepairShort] = useState(() => draft?.repairShort || "");
-  const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -71,13 +71,13 @@ export function GeminiHandoff() {
     try {
       localStorage.setItem(draftKey, JSON.stringify({
         series, chapter, endChapter,
-        handoff, replies, mergedJson, validatedJson, repairPrompt, repairShort,
+        handoff, replies, validatedJson, repairPrompt, repairShort,
       }));
     } catch {
       // Keep the current in-memory session usable if this browser's storage is full.
     }
   }, [series, chapter, endChapter, handoff, replies,
-    mergedJson, validatedJson, repairPrompt, repairShort]);
+    validatedJson, repairPrompt, repairShort]);
 
   useEffect(() => {
     window.dispatchEvent(new Event("bliss:gemini-handoff-updated"));
@@ -99,11 +99,9 @@ export function GeminiHandoff() {
   function clearGenerated() {
     setHandoff(null);
     setReplies([]);
-    setMergedJson("");
     setValidatedJson("");
     setRepairPrompt("");
     setRepairShort("");
-    setResult(null);
   }
 
   function selectSeries(value) {
@@ -131,9 +129,7 @@ export function GeminiHandoff() {
     if (!series || orderedChapters.length === 0) return;
     setBusy(true);
     setError("");
-    setMergedJson("");
     setValidatedJson("");
-    setResult(null);
     setRepairPrompt("");
     setRepairShort("");
     try {
@@ -169,7 +165,6 @@ export function GeminiHandoff() {
       return;
     }
     setBusy(true);
-    setResult(null);
     setError("");
     setRepairPrompt("");
     setRepairShort("");
@@ -187,7 +182,6 @@ export function GeminiHandoff() {
         return parsed.shorts;
       });
       const response = JSON.stringify({ series, shorts }, null, 2);
-      setMergedJson(response);
       const value = await request("/api/gemini-handoff/validate", {
         series,
         chapters: handoff.chapters,
@@ -196,10 +190,8 @@ export function GeminiHandoff() {
         transcript_folder: transcriptFolder,
         response,
       });
-      setMergedJson(value.normalized_response || response);
       setValidatedJson(value.normalized_response || response);
-      setResult(value);
-      toast.success("Merged Shorts pass the structure and panel checks");
+      toast.success("Short validated");
     } catch (err) {
       const message = err.message;
       const match = message.match(/Short\s+(\d+)/i);
@@ -227,107 +219,71 @@ export function GeminiHandoff() {
   }
 
   return (
-    <section className="grid max-w-4xl gap-4">
-      <div className="grid max-w-2xl gap-4">
-        <ChapterSelect id="handoff-series" label="Manhwa" options={catalog.map(item => item.name)}
-          value={series} placeholder={catalog.length ? "Select manhwa" : "No downloads"}
-          disabled={busy || !catalog.length} onChange={event => selectSeries(event.target.value)} />
-        <fieldset className="min-w-0">
-          <legend className="mb-3 text-sm font-medium">Chapter range</legend>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <ChapterSelect id="handoff-chapter" label="From" options={chapters} value={chapter}
-              placeholder="Select chapter" disabled={busy || !chapters.length}
-              onChange={event => selectChapter(event.target.value)} />
-            <ChapterSelect id="handoff-end-chapter" label="To" options={endOptions} value={endChapter}
-              placeholder={chapter || "Select chapter"} disabled={busy || !chapter}
-              onChange={event => selectEndChapter(event.target.value)} />
+    <div className="grid gap-3">
+      <div className={shortsColumns}>
+        <ShortsCard title="Chapter range">
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
+            <ShortsSelect id="handoff-series" label="Series" value={series} placeholder={catalog.length ? "Choose series" : "No series available"}
+              disabled={busy || !catalog.length} onValueChange={selectSeries}>
+              {catalog.map(item => <SelectItem key={item.name} value={item.name}>{item.name}</SelectItem>)}
+            </ShortsSelect>
+            <ShortsSelect id="handoff-chapter" label="From" value={chapter} placeholder="Choose chapter"
+              disabled={busy || !chapters.length} onValueChange={selectChapter}>
+              {chapters.map(item => <SelectItem key={item} value={item}>{item}</SelectItem>)}
+            </ShortsSelect>
+            <ShortsSelect id="handoff-end-chapter" label="To" value={endChapter} placeholder="Same chapter"
+              disabled={busy || !chapter} onValueChange={selectEndChapter}>
+              {endOptions.map(item => <SelectItem key={item} value={item}>{item}</SelectItem>)}
+            </ShortsSelect>
           </div>
-        </fieldset>
-
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" className="w-fit"
-            disabled={!series || orderedChapters.length === 0 || busy}
-            onClick={build}>
-            {busy ? "Working…" : "Build Gemini Prompts"}
-          </Button>
-          <Button type="button" variant="outline" className="w-fit"
-            onClick={() => copyText(schema, "schema")}>
-            Copy schema
-          </Button>
-        </div>
+        </ShortsCard>
+        <ShortsCard title="Gemini prompts">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+            <Button type="button" disabled={!series || orderedChapters.length === 0 || busy} onClick={build}>
+              {busy ? "Working…" : "Build Gemini prompts"}
+            </Button>
+            <ShortsIcon label="Copy schema" icon={Copy} onClick={() => copyText(schema, "schema")} />
+          </div>
+        </ShortsCard>
       </div>
 
-      {series && <p className="text-xs text-muted-foreground">
-        One Short uses every chapter from the selected range, in order.
-      </p>}
       {error && <p role="alert" className="text-sm text-muted-foreground">{error}</p>}
 
-      {handoff && <>
-        {handoff.shorts.map((short, index) => <section key={index} className="grid gap-2 border-t border-white/10 pt-3">
-          <h2 className="text-sm font-semibold">Short {index + 1}</h2>
-          {stages.map(([key, label]) => {
-            const prompt = short[key];
-            return <div key={key} className="flex items-center justify-between gap-3">
-              <span className="text-sm text-muted-foreground">{label}</span>
-              <Button variant="outline" size="sm" onClick={() => copyText(prompt, label)}>Copy</Button>
-            </div>;
-          })}
-        </section>)}
-
-        <section className="grid gap-3 border-t border-white/10 pt-4">
-          <div>
-            <h2 className="text-sm font-semibold">Check Stage 3 reply</h2>
-            <p className="text-sm text-muted-foreground">
-              Paste the one-Short JSON from Stage 3 below. Bliss runs the structure and panel checks.
-            </p>
-          </div>
-          {replies.map((reply, index) => <div key={index} className="grid gap-2">
-            <Label htmlFor={`short-reply-${index}`}>Short {index + 1} JSON</Label>
-            <textarea id={`short-reply-${index}`} className={`${areaStyle} max-h-[50dvh] font-mono text-xs`}
-              value={reply} placeholder='{"series":"…","shorts":[…]}'
+      {handoff && <div className={shortsColumns}>
+        <ShortsCard title="Check Stage 3 reply">
+          {replies.map((reply, index) => <div key={index} className="grid gap-1.5">
+            <Label htmlFor={`short-reply-${index}`} className="text-xs text-muted-foreground">Short {index + 1} JSON</Label>
+            <Textarea id={`short-reply-${index}`} className={areaStyle} value={reply} placeholder='{"series":"…","shorts":[…]}'
               onChange={event => {
                 setReplies(current => current.map((item, itemIndex) => itemIndex === index ? event.target.value : item));
-                setMergedJson("");
                 setValidatedJson("");
-                setResult(null);
                 setRepairPrompt("");
                 setRepairShort("");
                 setError("");
               }} />
           </div>)}
-          <Button variant="outline" className="w-fit" disabled={busy || replies.length !== 1 || !replies[0]?.trim()}
-            onClick={mergeAndValidate}>
-            {busy ? "Checking…" : "Merge & Check panel cues and structure"}
+          <Button className="justify-self-start" disabled={busy || replies.length !== 1 || !replies[0]?.trim()} onClick={mergeAndValidate}>
+            {busy ? "Checking…" : "Validate JSON"}
           </Button>
-          {mergedJson && <div className="grid gap-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Label htmlFor="merged-json">Merged JSON</Label>
-              <Button variant="outline" size="sm" onClick={() => copyText(mergedJson, "merged JSON")}>Copy merged JSON</Button>
-            </div>
-            <textarea id="merged-json" className={`${areaStyle} max-h-[50dvh] font-mono text-xs`} readOnly value={mergedJson} />
-          </div>}
-          {repairPrompt && <div role="status" className="grid gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
-            <div>
-              <h3 className="text-sm font-medium">Correction message for {repairShort}</h3>
-              <p className="text-sm text-muted-foreground">
-                Copy this into that Short’s existing Stage 3 Gemini chat, then paste Gemini’s corrected JSON back here.
-              </p>
-            </div>
-            <textarea aria-label={`Correction message for ${repairShort}`} className={`${areaStyle} max-h-[40dvh] font-mono text-xs`}
-              readOnly value={repairPrompt} />
-            <Button variant="outline" className="w-fit" onClick={() => copyText(repairPrompt, `${repairShort} correction message`)}>
-              Copy correction message
-            </Button>
-          </div>}
-          {result && <div role="status" className="grid gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm">
-            <p className="font-medium">The structure and panel cues pass.</p>
-            {result.shorts.map((item, index) => <p key={`${item.title}-${index}`} className="text-muted-foreground">
-              {index + 1}. {item.title} · {item.spoken_words} words · {item.estimated_seconds}s · {item.shots} panel cues
-            </p>)}
-            <p className="mt-1 text-xs text-muted-foreground">{result.note}</p>
-          </div>}
-        </section>
-      </>}
-    </section>
+          {validatedJson && <p role="status" className="text-sm text-muted-foreground">Validated. Ready for Enzo Audio.</p>}
+        </ShortsCard>
+
+        <ShortsCard title="Stage prompts">
+          <ul className="divide-y divide-white/10">
+            {handoff.shorts.flatMap((short, index) => stages.map(([key, label]) => (
+              <li key={`${index}-${key}`} className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
+                <span className="text-sm">{handoff.shorts.length > 1 ? `Short ${index + 1} · ` : ""}{label}</span>
+                <ShortsIcon label={`Copy ${label}`} icon={Copy} onClick={() => copyText(short[key], label)} />
+              </li>
+            )))}
+          </ul>
+        </ShortsCard>
+      </div>}
+      {repairPrompt && <ShortsCard title={`Correct ${repairShort}`}
+        actions={<ShortsIcon label="Copy correction message" icon={Copy} onClick={() => copyText(repairPrompt, `${repairShort} correction message`)} />}>
+        <p className="text-xs text-muted-foreground">Paste into the same Stage 3 chat, then replace the reply above.</p>
+        <Textarea aria-label="Correction message" className={areaStyle} readOnly value={repairPrompt} />
+      </ShortsCard>}
+    </div>
   );
 }

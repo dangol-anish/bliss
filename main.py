@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from chapter_operations import ChapterOperations
 from desktop import open_folder
 import narration
+import video_downloads
 import workflow_activity
 from studio_bridge import connection_view, local_request
 
@@ -772,5 +773,6 @@ install_narration(app, DOWNLOADS)
 install_preview(app, DOWNLOADS, lock=chapter_operations)
 gemini_handoff.install(app, DOWNLOADS)
 app.include_router(enzo_audio.router)
+app.include_router(video_downloads.router)
 short_video.install(app, DOWNLOADS, lock=chapter_operations)
 app.mount("/", StaticFiles(directory=ROOT / "frontend", html=True))

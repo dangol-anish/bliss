@@ -25,6 +25,7 @@ from panel_review import latest_strip, open_strip, read_review
 from recap_preview import FPS, registered_process, run_child
 from renumber import chapter_folder
 from studio_bridge import local_request
+from video_downloads import export_video
 from subscribe_overlay import (
     ANIMATION_SECONDS,
     SHORT_START_SECONDS,
@@ -661,18 +662,35 @@ def install(app: FastAPI, downloads: Path, *, lock):
         finally:
             _render_lock.release()
 
+    @router.delete("/file/{identifier}")
+    @router.post("/file/{identifier}")
     @router.get("/file/{identifier}")
     def video(identifier: str, request: Request, download: bool = False):
         local_request(request)
         if not re.fullmatch(r"[a-f0-9]{32}", identifier):
             raise HTTPException(404, "Short video not found.")
         try:
-            metadata = json.loads((VIDEO_ROOT / f"{identifier}.json").read_text(encoding="utf-8"))
+            record = VIDEO_ROOT / f"{identifier}.json"
+            if record.is_symlink():
+                raise ValueError("Invalid Short video record")
+            metadata = json.loads(record.read_text(encoding="utf-8"))
             path = VIDEO_ROOT / metadata["filename"]
         except (OSError, ValueError, KeyError, TypeError):
             raise HTTPException(404, "Short video not found.") from None
         if path.parent != VIDEO_ROOT or not path.is_file() or path.is_symlink():
             raise HTTPException(404, "Short video not found.")
-        return FileResponse(path, media_type="video/mp4", filename=path.name if download else None)
+        if request.method == "DELETE":
+            if path.suffix.lower() != ".mp4" or path == record:
+                raise HTTPException(404, "Short video not found.")
+            try:
+                path.unlink()
+                record.unlink(missing_ok=True)
+            except OSError as exc:
+                raise HTTPException(409, "Could not delete the saved Short video.") from exc
+            return {"deleted": True}
+        filename = f"{metadata.get('series') or 'Short'} - {metadata.get('title') or identifier}.mp4"
+        if request.method == "POST":
+            return export_video(path, filename)
+        return FileResponse(path, media_type="video/mp4", filename=filename if download else None)
 
     app.include_router(router)

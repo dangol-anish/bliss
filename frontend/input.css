@@ -5,6 +5,8 @@
 
 @theme {
   --color-background: #000;
+  --color-popover: #171717;
+  --color-popover-foreground: #fafafa;
   --color-foreground: #fafafa;
   --color-primary: #ededed;
   --color-primary-foreground: #101010;

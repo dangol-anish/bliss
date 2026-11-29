@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
+import { downloadVideo, VideoDownloadFolder } from "./video-download.jsx";
 import { Button } from "./ui/button";
-import { Label } from "./ui/label";
-import { NativeSelect } from "./ui/native-select";
+import { Download, Play, Trash2 } from "lucide-react";
+import { ShortsDeleteDialog, ShortsCard, ShortsIcon, ShortsSelect, shortsColumns } from "./shorts-layout.jsx";
+import { SelectItem } from "./ui/select";
 import { toast } from "./notifications.js";
 import { apiRequest } from "./api.js";
 
 const draftKey = "bliss.geminiHandoff.draft.v2";
-const fieldClass = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm";
 
 function request(path, options = {}) {
   return apiRequest(path, options, "Bliss could not complete the Short video request.");
@@ -31,6 +32,7 @@ function readShorts() {
 export function ShortVideo({ active }) {
   const [shorts, setShorts] = useState(readShorts);
   const [audioFiles, setAudioFiles] = useState([]);
+  const [deletion, setDeletion] = useState(null);
   const [videos, setVideos] = useState([]);
   const [selectedAudio, setSelectedAudio] = useState("");
   const [busy, setBusy] = useState(false);
@@ -99,58 +101,52 @@ export function ShortVideo({ active }) {
     }
   }
 
-  return <section className="grid max-w-4xl gap-4">
-    <header className="grid gap-1">
-      <h1 className="text-lg font-semibold">Short Video</h1>
-      <p className="text-sm text-muted-foreground">Create a vertical MP4 from a saved Enzo WAV and the selected Gemini Short’s panel cues. Bliss keeps the audio and renders the saved chapter panels locally.</p>
-    </header>
+  async function removeVideo(video) {
+    try {
+      await request(`/api/short-video/file/${video.id}`, { method: "DELETE" });
+      setVideos(current => current.filter(item => item.id !== video.id));
+      toast.success("Short video deleted");
+    } catch (error) {
+      toast.error("Could not delete Short video", { description: error.message });
+    }
+  }
 
-    <section className="grid gap-3 rounded-lg border border-white/10 p-3">
-      <h2 className="text-sm font-medium">Create from saved files</h2>
-      {matches.length === 0 ? <p className="text-sm text-muted-foreground">
-        Finish Gemini Handoff and generate Enzo Audio for the same Short first. Its validated script and matching WAV will appear here.
-      </p> : <>
-        <div className="grid gap-2">
-          <Label htmlFor="short-video-audio">Short and Enzo voiceover</Label>
-          <NativeSelect id="short-video-audio" className={`${fieldClass} pr-8`} value={selected?.audio.id || ""}
-            disabled={busy} onChange={event => setSelectedAudio(event.target.value)}>
-            {matches.map(({ audio }) => <option key={audio.id} value={audio.id}>
-              {audio.series} · {audio.title} · {audio.duration_seconds}s
-            </option>)}
-          </NativeSelect>
-        </div>
-        {selected && <>
-          <p className="text-sm text-muted-foreground">Uses {selected.short.beats.reduce((sum, beat) => sum + (beat.shots?.length || 0), 0)} panel cues from the validated Short and its {selected.audio.duration_seconds}s Enzo WAV. Removes dead-air pauses, then rebuilds panel and caption timing to match the tightened voice. The voice and music share 1.1× tempo. Music is mixed at 10% volume, ducked under speech, faded at the ends, and trimmed to the video duration. Captions show one word at a time in bold yellow with a thick black outline, centered at 50% height. Panel changes follow spoken cues as instant cuts; brief timing overruns are corrected automatically, while longer natural pauses keep their narration timing. Small panels use a blurred fill, and the camera zooms during each hold. The Unlimited Manhwa watermark stays on screen.</p>
-          <Button className="w-fit" disabled={busy} onClick={create}>{busy ? "Rendering Short video…" : "Create Short Video"}</Button>
-        </>}
-      </>}
-    </section>
+  return <div className="grid gap-3">
+    <div className={shortsColumns}>
+      <ShortsCard title="Short and voiceover">
+        {matches.length ? <ShortsSelect id="short-video-audio" label="Saved voiceover" value={selected?.audio.id || ""}
+          disabled={busy} onValueChange={setSelectedAudio}>
+          {matches.map(({ audio }) => <SelectItem key={audio.id} value={audio.id}>{audio.series} · {audio.title}</SelectItem>)}
+        </ShortsSelect> : <p className="text-sm text-muted-foreground">Generate a voiceover for the validated Short in Enzo Audio first.</p>}
+      </ShortsCard>
+      <ShortsCard title="Render">
+        <Button disabled={!selected || busy} onClick={create}>{busy ? "Rendering…" : "Create Short Video"}</Button>
+        <VideoDownloadFolder />
+      </ShortsCard>
+    </div>
 
-    {videos.length > 0 && <section className="grid gap-3 border-t border-white/10 pt-4">
-      <h2 className="text-sm font-medium">Created videos</h2>
-      {videos.map(video => <article key={video.id} className="grid gap-3 rounded-lg border border-white/10 p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <p className="font-medium">{video.series} · {video.title}</p>
-            <p className="text-sm text-muted-foreground">{video.duration_seconds}s at {video.playback_speed || 1}× · 1080 × 1920 · {video.panels} panels</p>
-            {video.background_music && <p className="text-xs text-muted-foreground">{video.background_music} · loops as needed · {Math.round(video.background_music_volume * 100)}% volume · {video.background_music_speed}× tempo · ducked under voice</p>}
-            {video.silence_removed_seconds !== undefined && <p className="text-xs text-muted-foreground">Removed {video.silence_removed_seconds}s of dead air from the voiceover</p>}
-            {video.captions && <p className="text-xs text-muted-foreground">Word captions · bold bright yellow · one word, no punctuation · 50% height · {video.caption_sync_method === "whisper_word_timing" ? "Whisper synced" : "estimated timing"}</p>}
-            <p className="text-xs text-muted-foreground">
-              {video.sync_method === "whisper_tiny_word_timestamps"
-                ? "Whisper word timing · panel changes follow the spoken cue"
-                : video.sync_method === "beat_timestamp_lead_v1"
-                  ? "Earlier sync · beat timestamp estimate with a 0.65-second lead"
-                  : video.sync_method === "beat_timestamp_estimate"
-                    ? "Beat timestamp estimate · Whisper word timing unavailable"
-                    : "Earlier sync · estimated from narration length"}
-            </p>
-            {video.motion_method === "continuous_centered_zoom_with_spoken_cue_timing" && <p className="text-xs text-muted-foreground">Continuous zoom · instant cue cuts · longest hold {video.max_panel_seconds}s</p>}
-          </div>
-          <Button variant="outline" size="sm" asChild><a href={`/api/short-video/file/${video.id}?download=true`}>Download MP4</a></Button>
-        </div>
-        <video className="max-h-[70dvh] w-auto max-w-full rounded-md bg-black" controls preload="metadata" src={`/api/short-video/file/${video.id}`} />
-      </article>)}
-    </section>}
-  </section>;
+    {videos.length > 0 && <ShortsCard title="Completed videos">
+      <ul className="divide-y divide-white/10">
+        {videos.map(video => {
+          const url = `/api/short-video/file/${video.id}`;
+          const filename = `${video.series} - ${video.title}.mp4`;
+          return <li key={video.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+            <div className="min-w-0">
+              <p className="break-words text-sm font-medium">{video.series} · {video.title}</p>
+              <p className="text-xs text-muted-foreground">{video.duration_seconds}s · 1080 × 1920</p>
+            </div>
+            <div className="flex shrink-0 gap-2">
+              <ShortsIcon label={`Watch ${video.title}`} icon={Play} href={url} external />
+              <ShortsIcon label={`Download ${video.title}`} icon={Download} href={`${url}?download=true`} download={filename}
+                onClick={event => downloadVideo(event, filename)} />
+              <ShortsIcon label={`Delete ${video.title}`} icon={Trash2} danger onClick={() => setDeletion(video)} />
+            </div>
+          </li>;
+        })}
+      </ul>
+    </ShortsCard>}
+    <ShortsDeleteDialog open={!!deletion} onClose={() => setDeletion(null)}
+      title="Delete Short video?" description={`“${deletion?.title}” will be permanently deleted from Bliss.`}
+      onDelete={() => deletion && removeVideo(deletion)} />
+  </div>;
 }

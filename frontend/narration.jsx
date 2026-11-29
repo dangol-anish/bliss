@@ -1,11 +1,12 @@
+import { Copy, FolderOpen, KeyRound, MessageSquare } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ChapterBatch } from "./chapter-batch.jsx";
 import { Button } from "./ui/button";
-import { Label } from "./ui/label";
-import { NativeSelect } from "./ui/native-select";
+import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
+import { Separator } from "./ui/separator";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { toast } from "./notifications";
 import { apiRequest } from "./api.js";
-
-const selectStyle = "h-9 rounded-md border border-input bg-background pl-3 text-sm";
 
 async function request(path, body, signal) {
   return apiRequest(path, {
@@ -17,48 +18,26 @@ async function request(path, body, signal) {
 }
 
 export function Narration() {
-  const [catalog, setCatalog] = useState([]);
-  const [series, setSeries] = useState("");
-  const [chapter, setChapter] = useState("");
-  const [revision, setRevision] = useState("");
-  const [details, setDetails] = useState(null);
-  const [job, setJob] = useState(null);
   const [connected, setConnected] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [startActionsTarget, setStartActionsTarget] = useState(null);
+  const [batchBusy, setBatchBusy] = useState(false);
   const [code, setCode] = useState("");
-  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [retry, setRetry] = useState(false);
-  const [reload, setReload] = useState(0);
 
-  useEffect(() => {
-    function refresh(event) {
-      if (event.detail === "narration") setReload(value => value + 1);
-    }
-    window.addEventListener("bliss-batch-complete", refresh);
-    return () => window.removeEventListener("bliss-batch-complete", refresh);
-  }, []);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    request("/api/narration/series", undefined, controller.signal).then(setCatalog)
-      .catch(err => { if (!controller.signal.aborted) toast.error(err.message); });
-    return () => controller.abort();
-  }, []);
-
-  const running = !!job?.running;
   useEffect(() => {
     let stopped = false;
     let timer;
     const controller = new AbortController();
     async function poll() {
       try {
-        const [next, connection] = await Promise.all([
-          request("/api/narration/job", undefined, controller.signal),
+        const [connection, job] = await Promise.all([
           request("/api/bliss-studio/status", undefined, controller.signal),
+          request("/api/narration/job", undefined, controller.signal),
         ]);
         if (stopped) return;
-        setJob(next);
         setConnected(connection.connected);
+        setRunning(!!job.running);
         if (connection.connected) setCode("");
       } catch {
         if (!stopped) setConnected(false);
@@ -70,126 +49,99 @@ export function Narration() {
     return () => { stopped = true; clearTimeout(timer); controller.abort(); };
   }, []);
 
-  useEffect(() => {
-    if (!chapter || running) return;
-    const controller = new AbortController();
-    const query = new URLSearchParams({ series, chapter });
-    if (revision) query.set("revision", revision);
-    request(`/api/narration/chapter?${query}`, undefined, controller.signal).then(value => {
-      if (controller.signal.aborted) return;
-      setDetails(value);
-      setError("");
-    }).catch(err => {
-      if (controller.signal.aborted) return;
-      setDetails(null);
-      setError(err.message);
-    });
-    return () => controller.abort();
-  }, [series, chapter, revision, running, reload]);
-
   async function action(path, body, after) {
     setBusy(true);
     try {
       after?.(await request(path, body));
-    } catch (err) {
-      toast.error(err.message);
-      if (path === "/api/narration/start") request("/api/narration/alert", {}).catch(() => {});
+    } catch (error) {
+      toast.error(error.message);
     } finally {
       setBusy(false);
     }
   }
 
-  function selectChapter(nextSeries, nextChapter) {
-    setSeries(nextSeries);
-    setChapter(nextChapter);
-    setRevision("");
-    setDetails(null);
-    setError("");
-    setRetry(false);
+  async function copyCode() {
+    try {
+      await navigator.clipboard.writeText(code);
+      toast.success("Pairing code copied");
+    } catch {
+      toast.error("Could not copy pairing code", { description: "Select the code and copy it manually." });
+    }
   }
 
-  const chapters = catalog.find(item => item.name === series)?.chapters ?? [];
-  const payload = details && { series, chapter, revision: details.revision, key: details.key, retry };
-  const finished = details && details.completed === details.total;
-  const current = job?.key === details?.key ? job : null;
   return (
-    <section className="grid max-w-4xl gap-4">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="grid max-w-64 gap-1">
-          <Label htmlFor="narration-series">Series</Label>
-          <NativeSelect id="narration-series" value={series} className={selectStyle} disabled={running || busy}
-            onChange={event => selectChapter(event.target.value, "")}>
-            <option value="">Choose series</option>
-            {catalog.map(item => <option key={item.name}>{item.name}</option>)}
-          </NativeSelect>
-        </div>
-        <div className="grid max-w-64 gap-1">
-          <Label htmlFor="narration-chapter">Chapter</Label>
-          <NativeSelect id="narration-chapter" value={chapter} className={selectStyle} disabled={!series || running || busy}
-            onChange={event => selectChapter(series, event.target.value)}>
-            <option value="">Choose chapter</option>
-            {chapters.map(name => <option key={name}>{name}</option>)}
-          </NativeSelect>
-        </div>
-        {details?.revisions.length > 1 && (
-          <div className="grid gap-1">
-            <Label htmlFor="narration-split">Saved split</Label>
-            <NativeSelect id="narration-split" className={selectStyle} value={details.revision} disabled={running || busy}
-              onChange={event => { setRevision(event.target.value); setDetails(null); setRetry(false); }}>
-              {details.revisions.map((item, index) => <option key={item.id} value={item.id}>
-                {item.images} images · {item.minimum}–{item.maximum} px{index === 0 ? " · latest" : ""}
-              </option>)}
-            </NativeSelect>
-          </div>
-        )}
+    <section className="grid content-start gap-3">
+      <h1 className="text-xl font-semibold leading-tight">Narration</h1>
+      <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1.65fr)_minmax(18rem,0.85fr)]">
+        <ChapterBatch section="narration" inline startActionsTarget={startActionsTarget} disabled={running && !batchBusy} onBusyChange={setBatchBusy} />
+        <Card className="min-w-0 gap-0 border-0 bg-neutral-950/50 py-0 text-foreground shadow-none">
+          <CardHeader className="gap-1 px-4 py-4">
+            <div className="flex items-center justify-between gap-3">
+              <CardTitle className="text-base">AI Studio</CardTitle>
+              <span role="status" className="text-xs text-muted-foreground">
+                {connected ? "Connected" : "Not connected"}
+              </span>
+            </div>
+          </CardHeader>
+          <Separator />
+          <CardContent className="grid content-start gap-2 p-4">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button asChild size="icon" variant="outline">
+                    <a href="https://aistudio.google.com/prompts/new_chat" target="_blank" rel="noreferrer" aria-label="Open AI Studio chat">
+                      <MessageSquare aria-hidden="true" />
+                    </a>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Open AI Studio chat</TooltipContent>
+              </Tooltip>
+              {connected ? <Button variant="outline" disabled={busy || running}
+                onClick={() => action("/api/bliss-studio/disconnect", {}, () => {
+                  setConnected(false);
+                  setCode("");
+                  toast.success("AI Studio extension disconnected");
+                })}>Disconnect extension</Button> : <>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button size="icon" variant="outline" aria-label="Open extension folder" disabled={busy}
+                      onClick={() => action("/api/bliss-studio/open-folder", {})}>
+                      <FolderOpen aria-hidden="true" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Open extension folder</TooltipContent>
+                </Tooltip>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button size="icon" variant="outline" aria-label="Get pairing code" disabled={busy}
+                      onClick={() => action("/api/bliss-studio/code", {}, value => setCode(value.code))}>
+                      <KeyRound aria-hidden="true" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Get pairing code</TooltipContent>
+                </Tooltip>
+              </>}
+            </div>
+            <div ref={setStartActionsTarget} className="empty:hidden" />
+            {running && !batchBusy && <Button className="w-full" variant="outline" disabled={busy}
+              onClick={() => action("/api/narration/stop", {}, () => toast.info("Stopping narration"))}>Stop narration</Button>}
+          </CardContent>
+          {code && <>
+            <Separator />
+            <CardContent className="flex min-w-0 items-center gap-2 p-4">
+              <code aria-label="AI Studio pairing code" className="min-w-0 flex-1 select-all overflow-x-auto whitespace-nowrap rounded-md border border-input bg-background px-3 py-2 text-sm font-medium tracking-wide">{code}</code>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button type="button" size="icon" variant="outline" className="shrink-0" aria-label="Copy code" onClick={copyCode}>
+                    <Copy aria-hidden="true" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Copy code</TooltipContent>
+              </Tooltip>
+            </CardContent>
+          </>}
+        </Card>
       </div>
-      {error && <p role="alert" className="text-sm text-yellow-300">{error}</p>}
-      <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
-        <span className="mr-1 text-sm text-muted-foreground">{connected ? "AI Studio connected" : "Connect AI Studio"}</span>
-        {connected ? <Button variant="outline" size="sm" disabled={busy || running}
-          onClick={() => action("/api/bliss-studio/disconnect", {}, () => {
-            setConnected(false);
-            setCode("");
-            toast.success("Disconnected. Pair the extension on the AI Studio tab using the account you want to use.");
-          })}>Disconnect extension</Button> : <>
-          <Button variant="outline" size="sm" disabled={busy}
-            onClick={() => action("/api/bliss-studio/open-folder", {})}>Open Extension Folder</Button>
-          <Button variant="outline" size="sm" disabled={busy}
-            onClick={() => action("/api/bliss-studio/code", {}, value => setCode(value.code))}>Get Pairing Code</Button>
-        </>}
-      </div>
-      {code && <p className="text-sm">Paste this code into the Bliss extension on your AI Studio tab. <code className="select-all rounded bg-white/10 px-2 py-1">{code}</code></p>}
-      {details && (
-        <div className="grid gap-3">
-          <p className="text-sm text-muted-foreground">
-            {details.from_chapter ? `Continuing from ${details.from_chapter}` : "No earlier story checkpoint"}
-            {" · "}{current?.completed ?? details.completed}/{details.total} batches saved
-          </p>
-          {details.submitted && !running && (
-            <label className="flex items-start gap-2 text-sm">
-              <input type="checkbox" checked={retry} onChange={event => setRetry(event.target.checked)} />
-              I checked the last AI Studio request and want to send this batch again.
-            </label>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            {!details.accepted && !running && <Button disabled={(!finished && !connected) || busy || (details.submitted && !retry)}
-              onClick={() => action("/api/narration/start", payload, () => {
-                setJob({ key: details.key, running: true, completed: details.completed, message: "Connecting to AI Studio" });
-                setRetry(false);
-              })}>{finished ? "Save Narration" : details.completed || details.submitted ? "Resume Narration" : "Start Narration"}</Button>}
-            {details.accepted && <span className="text-sm">Narration saved · checkpoint updated</span>}
-          </div>
-          {details.script && <div aria-label="Narration script"
-            className="max-h-[55vh] overflow-auto whitespace-pre-wrap rounded-lg border border-white/10 bg-white/5 p-4 text-sm leading-relaxed">
-            {details.script}
-          </div>}
-        </div>
-      )}
-      {running && <Button className="w-fit" variant="outline" disabled={busy}
-        onClick={() => action("/api/narration/stop", {}, () => toast.info("Stopping narration"))}>Stop</Button>}
-      {(running || (current && !details?.accepted)) && job?.message &&
-        <p role="status" className="text-sm text-muted-foreground">{job.message}</p>}
-      {error && chapter && <Button className="w-fit" variant="ghost" onClick={() => setReload(value => value + 1)}>Check Again</Button>}
     </section>
   );
 }

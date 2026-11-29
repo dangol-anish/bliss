@@ -25,6 +25,7 @@ from narration import accepted_selection, digest
 from panel_review import latest_strip, open_strip, read_review
 from renumber import chapter_folder, chapter_images, directories
 from studio_bridge import local_request
+from video_downloads import export_video
 
 VOICE = "en-US-SteffanNeural"
 SPEED = 1.2
@@ -550,6 +551,7 @@ def install(app, downloads, *, lock=None):
                 lock.release_read(chapter_locks)
             render_guard.release()
 
+    @app.post("/api/preview/video/{key}")
     @app.get("/api/preview/video/{key}")
     def preview_video(key: str, series: str, chapter: str, request: Request,
                       download: bool = False, end_chapter: str | None = None):
@@ -564,5 +566,7 @@ def install(app, downloads, *, lock=None):
         if not saved_video(path):
             raise HTTPException(404, "Generate the preview first.")
         title = f"{chapter} to {end_chapter}" if end_chapter and end_chapter != chapter else chapter
+        if request.method == "POST":
+            return export_video(path, f"{series} - {title}.mp4")
         return FileResponse(path, media_type="video/mp4",
                             filename=f"{series} - {title}.mp4" if download else None)

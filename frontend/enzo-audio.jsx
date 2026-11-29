@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "./ui/button";
 import { Label } from "./ui/label";
-import { NativeSelect } from "./ui/native-select";
-import { fieldControlClass } from "./ui/input";
+import { Copy, Download, KeyRound, Mic, Trash2 } from "lucide-react";
+import { ShortsDeleteDialog, ShortsCard, ShortsIcon, ShortsSelect, shortsColumns } from "./shorts-layout.jsx";
+import { SelectItem } from "./ui/select";
+import { Input } from "./ui/input";
 import { toast } from "./notifications.js";
 import { apiRequest } from "./api.js";
 
@@ -37,6 +39,7 @@ function readValidatedShorts() {
 }
 
 export function EnzoAudio() {
+  const [deletion, setDeletion] = useState(null);
   const [source, setSource] = useState(readValidatedShorts);
   const [shortIndex, setShortIndex] = useState(0);
   const [status, setStatus] = useState({ paired: false, connected: false, running: false, message: "" });
@@ -141,7 +144,6 @@ export function EnzoAudio() {
   }
 
   async function removeFile(file) {
-    if (!window.confirm(`Delete “${file.title}” permanently?`)) return;
     try {
       await request(`/api/enzo-audio/file/${file.id}`, undefined, "DELETE");
       await refresh();
@@ -152,7 +154,6 @@ export function EnzoAudio() {
   }
 
   async function clearFiles() {
-    if (!window.confirm(`Permanently delete all ${files.length} saved Enzo WAV${files.length === 1 ? "" : "s"}? This cannot be undone.`)) return;
     try {
       const result = await request("/api/enzo-audio/files", undefined, "DELETE");
       await refresh();
@@ -163,69 +164,60 @@ export function EnzoAudio() {
   }
 
   return (
-    <section className="grid max-w-4xl gap-3">
-      <section className="grid gap-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p role="status" className="text-sm text-muted-foreground">
-            {status.connected ? "Connected" : status.paired ? "Waiting for AI Studio" : "Not connected"}
-            {status.running && ` · ${status.message || "Generating audio…"}`}
-          </p>
-          {status.paired && <Button variant="outline" size="sm" disabled={status.running} onClick={disconnect}>Disconnect Enzo Audio</Button>}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" asChild><a href={speechPlayground} target="_blank" rel="noreferrer">Open speech playground</a></Button>
-          <Button variant="outline" size="sm" disabled={status.running} onClick={createPairCode}>Create pairing code</Button>
-        </div>
-        {pairCode && <div className="flex flex-wrap items-end gap-2">
-          <div className="grid min-w-48 flex-1 gap-2">
-            <Label htmlFor="enzo-audio-pairing-code">Pairing code</Label>
-            <input id="enzo-audio-pairing-code" className={fieldControlClass} readOnly value={pairCode} />
+    <div className="grid gap-3">
+      <div className={shortsColumns}>
+        <ShortsCard title="Voiceover">
+          {source ? <ShortsSelect id="enzo-audio-short" label="Short" value={String(shortIndex)}
+            disabled={busy} onValueChange={value => setShortIndex(Number(value))}>
+            {source.shorts.map(short => <SelectItem key={short.index} value={String(short.index)}>{short.title}</SelectItem>)}
+          </ShortsSelect> : <p className="text-sm text-muted-foreground">Validate a Short in Gemini Handoff first.</p>}
+          {status.running && <p role="status" className="text-sm text-muted-foreground">{status.message || "Generating audio…"}</p>}
+        </ShortsCard>
+        <ShortsCard title="AI Studio" actions={<span role="status" className="text-xs text-muted-foreground">
+          {status.connected ? "Connected" : status.paired ? "Waiting for AI Studio" : "Not connected"}
+        </span>}>
+          <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2">
+            <Button disabled={!status.connected || busy || !selected?.narration} onClick={generate}>
+            {busy ? "Generating…" : "Generate Enzo Audio"}
+          </Button>
+            <ShortsIcon label="Open speech playground" icon={Mic} href={speechPlayground} external />
+            <ShortsIcon label="Get pairing code" icon={KeyRound} disabled={status.running} onClick={createPairCode} />
           </div>
-          <Button variant="outline" onClick={copyCode}>Copy code</Button>
-        </div>}
-      </section>
-
-      <section className="grid gap-2">
-        {!source && <p className="text-sm text-muted-foreground">No validated Short available.</p>}
-        {source && <>
-          <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-            <div className="grid gap-2">
-              <Label htmlFor="enzo-audio-short">Short</Label>
-              <NativeSelect id="enzo-audio-short" value={String(shortIndex)} className={`${fieldControlClass} pr-8`}
-                disabled={busy} onChange={event => setShortIndex(Number(event.target.value))}>
-                {source.shorts.map(short => <option key={short.index} value={short.index}>Short {short.index + 1} · {short.title}</option>)}
-              </NativeSelect>
+            {status.paired && <Button variant="outline" size="sm" disabled={status.running} onClick={disconnect}>Disconnect</Button>}
+          {pairCode && <div className="flex min-w-0 items-end gap-2">
+            <div className="grid min-w-0 flex-1 gap-1.5">
+              <Label htmlFor="enzo-audio-pairing-code" className="text-xs text-muted-foreground">Pairing code</Label>
+              <Input id="enzo-audio-pairing-code" className="select-all font-mono" readOnly value={pairCode} />
             </div>
-            <div className="flex gap-2">
-              {status.running && <Button type="button" variant="outline" className="w-fit"
-                disabled={canceling} onClick={cancelGenerate}>
-                {canceling ? "Stopping…" : "Stop"}
-              </Button>}
-              <Button className="w-fit" disabled={!status.connected || busy || !selected?.narration} onClick={generate}>
-                {busy ? "Generating Enzo audio…" : "Generate Enzo Audio"}
-              </Button>
-            </div>
-          </div>
-          {status.running && <div role="status" aria-live="polite" className="flex items-center gap-2 rounded-md border border-white/10 px-3 py-2 text-sm text-muted-foreground">
-            <span aria-hidden="true" className="h-2 w-2 animate-pulse rounded-full bg-current" />
-            <span>{status.message || "Starting Enzo audio generation…"}</span>
+            <ShortsIcon label="Copy code" icon={Copy} onClick={copyCode} />
           </div>}
-        </>}
-      </section>
+          {status.running && <Button variant="outline" disabled={canceling} onClick={cancelGenerate}>
+            {canceling ? "Stopping…" : "Stop generation"}
+          </Button>}
+        </ShortsCard>
+      </div>
 
-      {files.length > 0 && <section className="grid gap-2 border-t border-white/10 pt-3">
-        <div className="flex justify-end">
-          <Button variant="outline" size="sm" onClick={clearFiles}>Clear saved WAVs</Button>
-        </div>
-        {files.map(file => <div key={file.id} className="flex flex-wrap items-center justify-between gap-3 text-sm">
-          <div className="min-w-0"><p className="font-medium">{file.series} · {file.title}</p><p className="text-muted-foreground">{file.duration_seconds}s · WAV</p></div>
-          <div className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={() => removeFile(file)}>Remove</Button>
-            <Button variant="outline" size="sm" asChild><a href={`/api/enzo-audio/file/${file.id}`}>Download WAV</a></Button>
-            <audio aria-label={`${file.title} Enzo voiceover`} controls preload="none" src={`/api/enzo-audio/file/${file.id}`} />
-          </div>
-        </div>)}
-      </section>}
-    </section>
+      {files.length > 0 && <ShortsCard title="Saved voiceovers"
+        actions={<ShortsIcon label="Delete all saved voiceovers" icon={Trash2} danger onClick={() => setDeletion({ all: true })} />}>
+        <ul className="divide-y divide-white/10">
+          {files.map(file => <li key={file.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 py-2 first:pt-0 last:pb-0 lg:grid-cols-[minmax(0,1fr)_minmax(14rem,22rem)_auto]">
+            <div className="min-w-0">
+              <p className="break-words text-sm font-medium">{file.series} · {file.title}</p>
+              <p className="text-xs text-muted-foreground">{file.duration_seconds}s · WAV</p>
+            </div>
+            <audio className="col-span-2 row-start-2 block h-9 w-full max-w-sm lg:col-span-1 lg:col-start-2 lg:row-start-1" aria-label={`${file.title} Enzo voiceover`} controls preload="none" src={`/api/enzo-audio/file/${file.id}`} />
+            <div className="col-start-2 row-start-1 flex gap-2 lg:col-start-3">
+              <ShortsIcon label={`Download ${file.title}`} icon={Download} href={`/api/enzo-audio/file/${file.id}`} download />
+              <ShortsIcon label={`Delete ${file.title}`} icon={Trash2} danger onClick={() => setDeletion({ file })} />
+            </div>
+          </li>)}
+        </ul>
+      </ShortsCard>}
+
+      <ShortsDeleteDialog open={!!deletion} onClose={() => setDeletion(null)}
+        title={deletion?.all ? "Delete all saved voiceovers?" : "Delete voiceover?"}
+        description={deletion?.all ? `${files.length} saved WAV files will be permanently deleted.` : `“${deletion?.file?.title}” will be permanently deleted.`}
+        onDelete={() => deletion?.all ? clearFiles() : deletion?.file && removeFile(deletion.file)} />
+    </div>
   );
 }

@@ -1,9 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { BookOpenText, Clapperboard, Download, PanelsTopLeft, Power, Radio } from "lucide-react";
+import { Clapperboard, Download, Eye, PanelsTopLeft, Power, Radio } from "lucide-react";
 import { Button } from "./ui/button";
-import { ChapterBatch } from "./chapter-batch.jsx";
 import { ChapterWorkflow } from "./chapter-workflow.jsx";
 import {
   Sidebar,
@@ -34,7 +33,7 @@ const primarySections = [
   { href: "#downloader", label: "Download & Prepare", icon: Download },
   { href: "#panels", label: "Panels", icon: PanelsTopLeft },
   { href: "#narration", label: "Narration", icon: Radio },
-  { href: "#preview", label: "Preview", icon: Clapperboard },
+  { href: "#preview", label: "Preview", icon: Eye },
   { href: "#shorts", label: "Shorts", icon: Clapperboard },
 ];
 
@@ -61,7 +60,7 @@ function WorkflowSidebar({ step }) {
           <SidebarMenuItem>
             <SidebarMenuButton asChild size="lg" tooltip="Bliss" className="justify-center">
               <a href="#downloader" aria-label="Bliss — Download & Prepare" onClick={closeMobile}>
-                <BookOpenText aria-hidden="true" />
+                <img src="/assets/bliss-logo.png" alt="" className="size-6 shrink-0 object-contain" />
                 <span className="group-data-[collapsible=icon]:hidden">Bliss</span>
               </a>
             </SidebarMenuButton>
@@ -87,7 +86,6 @@ function WorkflowSidebar({ step }) {
             })}
           </SidebarMenu>
         </SidebarGroup>
-        <div className="mt-auto"><WorkflowActivity /></div>
       </SidebarContent>
       <SidebarFooter className="gap-2">
         <SidebarSeparator />
@@ -136,10 +134,11 @@ function DownloaderLayout() {
   const systemSelected = step === "#system";
 
   return (
-    <SidebarProvider defaultOpen={false} className={step === "#downloader"
+    <SidebarProvider defaultOpen={false} className={step === "#downloader" || step === "#panels"
       ? "min-h-0 h-[calc(100dvh-1rem)] sm:h-[calc(100dvh-1.5rem)]"
-      : "min-h-dvh"}>
+      : "min-h-[calc(100dvh-1rem)] sm:min-h-[calc(100dvh-1.5rem)]"}>
       <WorkflowSidebar step={step} />
+      <WorkflowActivity />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex h-10 shrink-0 items-center px-1 md:hidden">
           <SidebarTrigger aria-label="Open workflow navigation" />
@@ -147,39 +146,33 @@ function DownloaderLayout() {
       <main hidden={step !== "#downloader"} aria-label="Download and prepare" className={`${workspaceClass} flex flex-col`}>
         <ChapterWorkflow />
       </main>
-      <main hidden={!panelsSelected} aria-label="Panels" className={`${workspaceClass} h-[calc(100dvh-4rem)] sm:h-[calc(100dvh-4.5rem)]`}>
+      <main hidden={!panelsSelected} aria-label="Panels" className={`${workspaceClass} min-h-0 overflow-hidden`}>
         <Panels active={panelsSelected} />
       </main>
       {narrationSelected && (
         <main aria-label="Narration" className={workspaceClass}>
-          <div className="mb-3"><ChapterBatch section="narration" /></div>
           <Narration />
         </main>
       )}
       {previewSelected && (
         <main aria-label="Preview" className={workspaceClass}>
-          <div className="mb-3"><ChapterBatch section="preview" /></div>
           <RecapPreview />
         </main>
       )}
       {shortsSelected && (
         <main aria-label="Shorts" className={workspaceClass}>
-          <div className="mb-4 grid grid-cols-3 gap-2" role="group" aria-label="Shorts workflow">
-            <Button type="button" variant={shortsTab === "gemini-handoff" ? "secondary" : "outline"}
-              className="h-auto min-h-9 whitespace-normal px-2 py-2 text-xs sm:text-sm"
-              aria-pressed={shortsTab === "gemini-handoff"} onClick={() => setShortsTab("gemini-handoff")}>
-              Gemini Handoff
-            </Button>
-            <Button type="button" variant={shortsTab === "enzo-audio" ? "secondary" : "outline"}
-              className="h-auto min-h-9 whitespace-normal px-2 py-2 text-xs sm:text-sm"
-              aria-pressed={shortsTab === "enzo-audio"} onClick={() => setShortsTab("enzo-audio")}>
-              Enzo Audio
-            </Button>
-            <Button type="button" variant={shortsTab === "short-video" ? "secondary" : "outline"}
-              className="h-auto min-h-9 whitespace-normal px-2 py-2 text-xs sm:text-sm"
-              aria-pressed={shortsTab === "short-video"} onClick={() => setShortsTab("short-video")}>
-              Short Video
-            </Button>
+          <div className="mb-3 grid gap-3">
+            <h1 className="text-xl font-semibold leading-tight">Shorts</h1>
+            <div className="flex flex-wrap gap-1" role="group" aria-label="Shorts workflow">
+              {[
+                ["gemini-handoff", "Gemini Handoff"],
+                ["enzo-audio", "Enzo Audio"],
+                ["short-video", "Short Video"],
+              ].map(([id, label]) => (
+                <Button key={id} type="button" size="sm" variant={shortsTab === id ? "secondary" : "ghost"}
+                  aria-pressed={shortsTab === id} onClick={() => setShortsTab(id)}>{label}</Button>
+              ))}
+            </div>
           </div>
           <section hidden={shortsTab !== "gemini-handoff"} aria-label="Gemini Handoff">
             <GeminiHandoff />

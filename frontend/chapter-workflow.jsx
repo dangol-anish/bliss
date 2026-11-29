@@ -138,43 +138,38 @@ export function ChapterWorkflow() {
     <div className="grid content-start gap-3">
       <h1 className="text-xl font-semibold leading-tight">Download &amp; Prepare</h1>
       <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1.65fr)_minmax(18rem,0.85fr)]">
-        <Card className="min-w-0 gap-0 border-white/10 bg-neutral-950/50 py-0 text-foreground shadow-none">
+        <Card className="min-w-0 gap-0 border-0 bg-neutral-950/50 py-0 text-foreground shadow-none">
           <CardHeader className="gap-1 px-4 py-4">
             <CardTitle className="text-base">Manhwa to prepare</CardTitle>
           </CardHeader>
           <Separator />
           <CardContent className="min-w-0 p-4">
-            <form id="chapter-prepare-form" onSubmit={startWorkflow} className="grid content-start gap-4">
+            <form id="chapter-prepare-form" onSubmit={startWorkflow} className="grid content-start gap-3">
               {entries.map((entry, index) => (
-                <fieldset key={entry.id} className="grid min-w-0 gap-2 border-b border-white/10 pb-4 last:border-b-0 last:pb-0">
+                <fieldset key={entry.id} className="grid min-w-0 gap-3 border-b border-white/10 pb-3 sm:grid-cols-[2fr_1fr_1fr_auto] sm:items-end">
                   <legend className="sr-only">Manhwa {index + 1}</legend>
-                  <div className="flex min-h-8 items-center justify-between gap-2">
-                    <span className="text-sm font-medium">Manhwa {index + 1}</span>
-                    {entries.length > 1 && <Button type="button" size="sm" variant="ghost" className="h-8 px-2 text-muted-foreground"
-                      disabled={running || starting} onClick={() => setEntries(current => current.filter(item => item.id !== entry.id))}>
-                      Remove
-                    </Button>}
+                  <div className="grid min-w-0 gap-1.5">
+                    <Label htmlFor={`${entry.id}-url`} className="text-xs text-muted-foreground">Series link</Label>
+                    <Input id={`${entry.id}-url`} className="h-9 text-sm" inputMode="url" autoComplete="off" required maxLength={2048}
+                      placeholder="Paste a Webtoon or Weeb Central link" value={entry.url} disabled={running || starting}
+                      onChange={event => updateEntry(entry.id, "url", event.target.value)} />
                   </div>
-                  <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,1.8fr)_minmax(5.5rem,0.6fr)_minmax(5.5rem,0.6fr)] md:items-end">
-                    <div className="grid min-w-0 gap-1.5">
-                      <Label htmlFor={`${entry.id}-url`} className="text-xs text-muted-foreground">Series link</Label>
-                      <Input id={`${entry.id}-url`} className="h-9 text-sm" inputMode="url" autoComplete="off" required maxLength={2048}
-                        placeholder="Paste a Webtoon or Weeb Central link" value={entry.url} disabled={running || starting}
-                        onChange={event => updateEntry(entry.id, "url", event.target.value)} />
-                    </div>
-                    <div className="grid gap-1.5">
-                      <Label htmlFor={`${entry.id}-start`} className="text-xs text-muted-foreground">From</Label>
-                      <Input id={`${entry.id}-start`} className="h-9 text-sm" type="number" min="1" step="1" placeholder="First"
-                        value={entry.start} required disabled={running || starting}
-                        onChange={event => updateEntry(entry.id, "start", event.target.value)} />
-                    </div>
-                    <div className="grid gap-1.5">
-                      <Label htmlFor={`${entry.id}-end`} className="text-xs text-muted-foreground">To</Label>
-                      <Input id={`${entry.id}-end`} className="h-9 text-sm" type="number" min="1" step="1" placeholder="Last"
-                        value={entry.end} required disabled={running || starting}
-                        onChange={event => updateEntry(entry.id, "end", event.target.value)} />
-                    </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor={`${entry.id}-start`} className="text-xs text-muted-foreground">From</Label>
+                    <Input id={`${entry.id}-start`} className="h-9 text-sm" type="number" min="1" step="1" placeholder="First"
+                      value={entry.start} required disabled={running || starting}
+                      onChange={event => updateEntry(entry.id, "start", event.target.value)} />
                   </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor={`${entry.id}-end`} className="text-xs text-muted-foreground">To</Label>
+                    <Input id={`${entry.id}-end`} className="h-9 text-sm" type="number" min="1" step="1" placeholder="Last"
+                      value={entry.end} required disabled={running || starting}
+                      onChange={event => updateEntry(entry.id, "end", event.target.value)} />
+                  </div>
+                  {entries.length > 1 && <Button type="button" variant="ghost"
+                    disabled={running || starting} onClick={() => setEntries(current => current.filter(item => item.id !== entry.id))}>
+                    Remove
+                  </Button>}
                 </fieldset>
               ))}
               <Button type="button" size="sm" variant="outline" className="justify-self-start" disabled={running || starting} onClick={addEntry}>
@@ -184,7 +179,7 @@ export function ChapterWorkflow() {
           </CardContent>
         </Card>
 
-        <Card className="min-w-0 gap-0 border-white/10 bg-neutral-950/50 py-0 text-foreground shadow-none">
+        <Card className="min-w-0 gap-0 border-0 bg-neutral-950/50 py-0 text-foreground shadow-none">
           <CardHeader className="gap-1 px-4 py-4">
             <div className="flex items-center justify-between gap-3">
               <CardTitle className="text-base">{job ? "Preparation progress" : "Queue"}</CardTitle>
