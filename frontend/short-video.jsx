@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { ConfirmAction } from "./ui/confirm-action";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { downloadVideo, VideoDownloadFolder } from "./video-download.jsx";
 import { Button } from "./ui/button";
 import { Download, Play, Trash2 } from "lucide-react";
-import { ShortsDeleteDialog, ShortsCard, ShortsIcon, ShortsSelect, shortsColumns } from "./shorts-layout.jsx";
+import { ShortsCard, ShortsIcon, ShortsSelect, shortsColumns } from "./shorts-layout.jsx";
 import { SelectItem } from "./ui/select";
 import { toast } from "./notifications.js";
 import { apiRequest } from "./api.js";
@@ -32,6 +33,9 @@ function readShorts() {
 export function ShortVideo({ active }) {
   const [shorts, setShorts] = useState(readShorts);
   const [audioFiles, setAudioFiles] = useState([]);
+  const watchId = new URLSearchParams(window.location.search).get("short") ?? "";
+  const [playbackError, setPlaybackError] = useState(false);
+  const deleteTrigger = useRef(null);
   const [deletion, setDeletion] = useState(null);
   const [videos, setVideos] = useState([]);
   const [selectedAudio, setSelectedAudio] = useState("");
@@ -111,6 +115,8 @@ export function ShortVideo({ active }) {
     }
   }
 
+  const watched = videos.find(video => video.id === watchId);
+
   return <div className="grid gap-3">
     <div className={shortsColumns}>
       <ShortsCard title="Short and voiceover">
@@ -125,6 +131,13 @@ export function ShortVideo({ active }) {
       </ShortsCard>
     </div>
 
+    {watched && <ShortsCard title={`${watched.series} · ${watched.title}`}>
+      <video aria-label={watched.title} className="mx-auto max-h-[72dvh] max-w-full rounded-md bg-black"
+        src={`/api/short-video/file/${watched.id}`} controls playsInline preload="metadata"
+        onError={() => setPlaybackError(true)} />
+      {playbackError && <p role="alert" className="text-sm text-muted-foreground">Could not open the saved Short.</p>}
+    </ShortsCard>}
+
     {videos.length > 0 && <ShortsCard title="Completed videos">
       <ul className="divide-y divide-white/10">
         {videos.map(video => {
@@ -136,17 +149,17 @@ export function ShortVideo({ active }) {
               <p className="text-xs text-muted-foreground">{video.duration_seconds}s · 1080 × 1920</p>
             </div>
             <div className="flex shrink-0 gap-2">
-              <ShortsIcon label={`Watch ${video.title}`} icon={Play} href={url} external />
+              <ShortsIcon label={`Watch ${video.title}`} icon={Play} href={`/?short=${encodeURIComponent(video.id)}#shorts`} external />
               <ShortsIcon label={`Download ${video.title}`} icon={Download} href={`${url}?download=true`} download={filename}
                 onClick={event => downloadVideo(event, filename)} />
-              <ShortsIcon label={`Delete ${video.title}`} icon={Trash2} danger onClick={() => setDeletion(video)} />
+              <ShortsIcon label={`Delete ${video.title}`} icon={Trash2} danger onClick={event => { deleteTrigger.current = event.currentTarget; setDeletion(video); }} />
             </div>
           </li>;
         })}
       </ul>
     </ShortsCard>}
-    <ShortsDeleteDialog open={!!deletion} onClose={() => setDeletion(null)}
+    <ConfirmAction returnFocus={deleteTrigger} confirmLabel="Delete" open={!!deletion} onClose={() => setDeletion(null)}
       title="Delete Short video?" description={`“${deletion?.title}” will be permanently deleted from Bliss.`}
-      onDelete={() => deletion && removeVideo(deletion)} />
+      onConfirm={() => deletion && removeVideo(deletion)} />
   </div>;
 }

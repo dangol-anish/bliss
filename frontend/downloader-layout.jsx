@@ -107,7 +107,7 @@ function WorkflowSidebar({ step }) {
 
 function DownloaderLayout() {
   const step = useSyncExternalStore(subscribeToStep, currentStep);
-  const [shortsTab, setShortsTab] = useState("gemini-handoff");
+  const [shortsTab, setShortsTab] = useState(() => new URLSearchParams(window.location.search).has("short") ? "short-video" : "gemini-handoff");
   useEffect(() => {
     function selectLinkedTab() {
       const hash = window.location.hash.slice(1);

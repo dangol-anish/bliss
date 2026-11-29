@@ -1,8 +1,9 @@
+import { ConfirmAction } from "./ui/confirm-action";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "./ui/button";
 import { Label } from "./ui/label";
 import { Copy, Download, KeyRound, Mic, Trash2 } from "lucide-react";
-import { ShortsDeleteDialog, ShortsCard, ShortsIcon, ShortsSelect, shortsColumns } from "./shorts-layout.jsx";
+import { ShortsCard, ShortsIcon, ShortsSelect, shortsColumns } from "./shorts-layout.jsx";
 import { SelectItem } from "./ui/select";
 import { Input } from "./ui/input";
 import { toast } from "./notifications.js";
@@ -39,6 +40,7 @@ function readValidatedShorts() {
 }
 
 export function EnzoAudio() {
+  const deleteTrigger = useRef(null);
   const [deletion, setDeletion] = useState(null);
   const [source, setSource] = useState(readValidatedShorts);
   const [shortIndex, setShortIndex] = useState(0);
@@ -198,7 +200,7 @@ export function EnzoAudio() {
       </div>
 
       {files.length > 0 && <ShortsCard title="Saved voiceovers"
-        actions={<ShortsIcon label="Delete all saved voiceovers" icon={Trash2} danger onClick={() => setDeletion({ all: true })} />}>
+        actions={<ShortsIcon label="Delete all saved voiceovers" icon={Trash2} danger onClick={event => { deleteTrigger.current = event.currentTarget; setDeletion({ all: true }); }} />}>
         <ul className="divide-y divide-white/10">
           {files.map(file => <li key={file.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 py-2 first:pt-0 last:pb-0 lg:grid-cols-[minmax(0,1fr)_minmax(14rem,22rem)_auto]">
             <div className="min-w-0">
@@ -208,16 +210,16 @@ export function EnzoAudio() {
             <audio className="col-span-2 row-start-2 block h-9 w-full max-w-sm lg:col-span-1 lg:col-start-2 lg:row-start-1" aria-label={`${file.title} Enzo voiceover`} controls preload="none" src={`/api/enzo-audio/file/${file.id}`} />
             <div className="col-start-2 row-start-1 flex gap-2 lg:col-start-3">
               <ShortsIcon label={`Download ${file.title}`} icon={Download} href={`/api/enzo-audio/file/${file.id}`} download />
-              <ShortsIcon label={`Delete ${file.title}`} icon={Trash2} danger onClick={() => setDeletion({ file })} />
+              <ShortsIcon label={`Delete ${file.title}`} icon={Trash2} danger onClick={event => { deleteTrigger.current = event.currentTarget; setDeletion({ file }); }} />
             </div>
           </li>)}
         </ul>
       </ShortsCard>}
 
-      <ShortsDeleteDialog open={!!deletion} onClose={() => setDeletion(null)}
+      <ConfirmAction returnFocus={deleteTrigger} confirmLabel="Delete" open={!!deletion} onClose={() => setDeletion(null)}
         title={deletion?.all ? "Delete all saved voiceovers?" : "Delete voiceover?"}
         description={deletion?.all ? `${files.length} saved WAV files will be permanently deleted.` : `“${deletion?.file?.title}” will be permanently deleted.`}
-        onDelete={() => deletion?.all ? clearFiles() : deletion?.file && removeFile(deletion.file)} />
+        onConfirm={() => deletion?.all ? clearFiles() : deletion?.file && removeFile(deletion.file)} />
     </div>
   );
 }

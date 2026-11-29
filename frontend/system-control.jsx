@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { ConfirmAction } from "./ui/confirm-action";
+import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "./api.js";
 import { Button } from "./ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Separator } from "./ui/separator";
 
 export function SystemControl() {
+  const stopButton = useRef(null);
   const [status, setStatus] = useState(null);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
@@ -101,28 +103,16 @@ export function SystemControl() {
                   {Number.isInteger(item.percent) && <span className="text-xs text-muted-foreground">{item.percent}% complete</span>}
                 </li>
               ))}</ul>}
-            <Button type="button" variant="destructive" disabled={!status || checking || stopping} onClick={reviewStop}>
+            <Button type="button" variant="destructive" ref={stopButton} disabled={!status || checking || stopping} onClick={reviewStop}>
               {checking ? "Checking…" : "Stop Bliss"}
             </Button>
           </CardContent>
         </Card>
       </div>
 
-      {confirming && <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-4">
-        <section role="alertdialog" aria-modal="true" aria-labelledby="stop-confirm-title" aria-describedby="stop-confirm-description"
-          className="grid w-full max-w-lg gap-4 rounded-xl border border-white/15 bg-neutral-950 p-5 shadow-2xl">
-          <h2 id="stop-confirm-title" className="text-lg font-semibold">Stop Bliss?</h2>
-          <p id="stop-confirm-description" className="text-sm text-muted-foreground">
-            Bliss will close and any unfinished work will stop.
-          </p>
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button type="button" variant="outline" disabled={stopping} onClick={() => setConfirming(false)}>Cancel</Button>
-            <Button type="button" variant="destructive" className="hover:bg-[#dc2626] hover:text-white dark:hover:bg-[#dc2626]" disabled={stopping} onClick={stopBliss}>
-              {stopping ? "Stopping Bliss…" : "Stop Bliss"}
-            </Button>
-          </div>
-        </section>
-      </div>}
+      <ConfirmAction open={confirming} onClose={() => setConfirming(false)} returnFocus={stopButton}
+        title="Stop Bliss?" description="Bliss will close and any unfinished work will stop."
+        confirmLabel="Stop Bliss" onConfirm={stopBliss} />
     </section>
   );
 }

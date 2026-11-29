@@ -814,14 +814,14 @@ export function Panels({ active }) {
 
   const chapters = seriesList?.find(item => item.name === series)?.chapters ?? [];
   return (
-    <div className="relative h-full min-h-0">
+    <div className="relative flex h-full min-h-0 flex-col gap-3">
       <style>{`
         html[data-panels-cursor="move"], html[data-panels-cursor="move"] * { cursor: grabbing !important; }
         html[data-panels-cursor="vertical"], html[data-panels-cursor="vertical"] * { cursor: ns-resize !important; }
         html[data-panels-cursor="horizontal"], html[data-panels-cursor="horizontal"] * { cursor: ew-resize !important; }
         html[data-panels-cursor="draw"], html[data-panels-cursor="draw"] * { cursor: crosshair !important; }
       `}</style>
-      {active && <Card role="complementary" aria-labelledby="panel-selection-title" className="absolute right-4 top-4 z-50 grid max-h-[calc(100dvh-2rem)] w-80 max-w-[calc(100%-2rem)] grid-cols-1 content-start gap-3 overflow-y-auto border-0 bg-neutral-950/50 p-4 text-foreground shadow-none">
+      {active && <Card role="complementary" aria-labelledby="panel-selection-title" className="z-50 grid max-h-[50dvh] w-80 max-w-full shrink-0 self-end xl:absolute xl:right-4 xl:top-4 xl:max-h-[calc(100dvh-2rem)] grid-cols-1 content-start gap-3 overflow-y-auto border-0 bg-neutral-950/50 p-4 text-foreground shadow-none">
           <h2 id="panel-selection-title" className="text-base font-semibold leading-none">Chapter selection</h2>
             <div className="grid min-w-0 gap-1.5">
               <Label htmlFor="panel-series" className="text-xs text-muted-foreground">Series</Label>
@@ -853,7 +853,7 @@ export function Panels({ active }) {
               {pending === "save" ? "Saving…" : pending === "split" ? "Splitting…" : "Save & Split"}
             </Button>}
       </Card>}
-      <section className="mx-auto h-full min-h-0 w-full max-w-[56rem]">
+      <section className="mx-auto min-h-0 w-full max-w-[56rem] flex-1">
         <div ref={viewport} tabIndex={document ? 0 : undefined}
           aria-label="Chapter artwork" onPointerDownCapture={beginDrawing}
           className="h-full min-h-0 min-w-0 overflow-auto [scrollbar-width:none] bg-black focus-visible:outline-none">
