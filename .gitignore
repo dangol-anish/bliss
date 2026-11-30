@@ -11,8 +11,10 @@ node_modules/
 /assets/models/
 /assets/models.zip
 /assets/audio/episode-one-bell.mp3
+/assets/audio/shorts-bg-music.MP3
 /assets/bliss-logo.png
 /assets/youtube-modern-subscribe-1920x1080.mp4
+/frontend/assets/bliss-logo.png
 /Bliss-assets.zip
 *.pt
 *.pth

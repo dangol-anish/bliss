@@ -1,8 +1,8 @@
 /* Visible DOM controls only. No page internals, network interception, login or keys. */
 (() => {
   'use strict';
-  if(globalThis.__blissNarrationExtension===6)return;
-  globalThis.__blissNarrationExtension=6;
+  if(globalThis.__blissNarrationExtension===7)return;
+  globalThis.__blissNarrationExtension=7;
   const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const visible=e=>!!(e.getClientRects().length)&&getComputedStyle(e).visibility!=='hidden';
   const label=e=>{
@@ -16,6 +16,7 @@
   let actionDeadline=Infinity;
   async function until(fn,timeout=600000){const end=Math.min(Date.now()+timeout,actionDeadline);while(Date.now()<end){check();const result=fn();if(result)return result;await wait(200);}fail('AI Studio controls did not become ready within the 10-minute preparation window. Nothing was submitted. Check the tab before resuming.');}
   function check(modelError = ''){
+    acknowledgeMediaConsent();
     // Read provider notices, never quoted story dialogue or the user's prompt.
     const text=platformText()+"\n"+modelError;
     if(/captcha|verify (?:that )?you are human|unusual traffic|suspicious activity|access restricted/i.test(text))fail('AI Studio needs a human access check. Complete it yourself before resuming.','access');
@@ -38,6 +39,36 @@
   const buttons='button,[role="button"]';
   const run=()=>elements(buttons,/^Run(?:\s|$)/);
   const enabled=e=>!e.disabled&&e.getAttribute('aria-disabled')!=='true';
+  function mediaConsentVisible(){
+    const heading=elements('h1,h2,h3,[role="heading"]','Start creating with media in Google AI Studio');
+    if(heading.length!==1)return false;
+    const text=document.body?.innerText||'';
+    return text.includes('Make sure you have the necessary rights to any images you upload')&&
+      text.includes('uploads, including those from Google Workspace')&&
+      text.includes("Google's Prohibited Use Policy");
+  }
+  function acknowledgeMediaConsent(){
+    if(!mediaConsentVisible())return false;
+    const acknowledge=elements(buttons,'Acknowledge').filter(enabled);
+    if(acknowledge.length!==1)return false;
+    acknowledge[0].click();
+    return true;
+  }
+  async function clearMediaConsent(){
+    const deadline=Date.now()+30000;
+    while(mediaConsentVisible()&&Date.now()<deadline){
+      acknowledgeMediaConsent();
+      await wait(200);
+    }
+    if(mediaConsentVisible())fail('AI Studio kept showing its media acknowledgement after Bliss clicked Acknowledge. Check the AI Studio tab once, then Resume.','consent');
+  }
+  let consentTimer;
+  const consentObserver=new MutationObserver(()=>{
+    if(consentTimer)return;
+    consentTimer=setTimeout(()=>{consentTimer=null;acknowledgeMediaConsent();},100);
+  });
+  if(document.documentElement)consentObserver.observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true});
+  acknowledgeMediaConsent();
   function platformText(){return [...document.querySelectorAll('[role="alert"],[role="alertdialog"],mat-snack-bar-container,ms-error-message,.error-message')].filter(visible).map(e=>e.innerText).join('\n').slice(0,5000);}
   function inlineGenerationError(){
     const message=/^(?:permission denied[.\s]+please check your account permissions and project settings|an internal error has occurred|an internal error occurred|something went wrong)\.?$/i;
@@ -105,6 +136,7 @@
       finished:!generating&&replies.at(-1)?.completed===true};
   }
   async function readSnapshot(){
+    await clearMediaConsent();
     // Only expand code in the latest model turn with feedback controls.
     // Never expand/capture a formatting example in the user's prompt.
     const good=elements(buttons,'Good response').at(-1);
@@ -152,6 +184,7 @@
     await until(()=>!elements(buttons,'Save the current schema').length);
   }
   async function prepare(payload,expiresAt,report){
+    await clearMediaConsent();
     check();
     const prompt=await until(()=>elements('textarea,input,[contenteditable="true"]','Enter a prompt')[0]);
     await configure(payload.schema,report);
@@ -195,6 +228,7 @@
         if(!value||value.error)fail(value?.error||'The app did not confirm browser progress. Check the connection before resuming.','extension',false);
       });
       if(message.action==='send'){
+        await clearMediaConsent();
         check();const button=one(buttons,/^Run(?:\s|$)/);
         if(!enabled(button))fail('Run is unavailable. Check uploads and settings; nothing was submitted.');
         button.click();return {url:location.href};

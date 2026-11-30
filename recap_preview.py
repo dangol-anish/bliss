@@ -1,5 +1,6 @@
 """Generate and serve a narrated panel preview."""
 import asyncio
+import errno
 import json
 import logging
 import workflow_activity
@@ -7,10 +8,12 @@ from chapter_operations import ChapterOperations
 import re
 import shutil
 import subprocess
-from contextlib import ExitStack
+import sys
+from contextlib import ExitStack, contextmanager
 from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Lock
 from uuid import UUID
 
 from fastapi import HTTPException, Request
@@ -23,15 +26,87 @@ from narration import accepted_selection, digest
 from panel_review import latest_strip, open_strip, read_review
 from renumber import chapter_folder, chapter_images, directories
 from studio_bridge import local_request
+from video_downloads import export_video
 
 VOICE = "en-US-SteffanNeural"
 SPEED = 1.2
 FPS = 30
-SIZE = (1280, 720)
+SIZE = (1920, 1080)
 BELL = EPISODE_ONE_BELL
 MOVES = ("left", "right", "in", "up", "out", "down", "right", "up", "left", "out", "down", "in")
 SLIDES = {"left": (-110, 0), "right": (110, 0), "up": (0, -65), "down": (0, 65)}
-RENDER_VERSION = 10
+RENDER_VERSION = 11
+LEGACY_SIZES = ((1280, 720),)
+LEGACY_RENDER_VERSIONS = (RENDER_VERSION, RENDER_VERSION - 1)
+_ACTIVE_CHILDREN = set()
+_ACTIVE_CHILDREN_LOCK = Lock()
+
+
+@contextmanager
+def registered_process(process):
+    with _ACTIVE_CHILDREN_LOCK:
+        _ACTIVE_CHILDREN.add(process)
+    try:
+        yield process
+    finally:
+        with _ACTIVE_CHILDREN_LOCK:
+            _ACTIVE_CHILDREN.discard(process)
+
+
+def run_child(command, *, check=False, timeout=None, capture_output=False, **options):
+    if capture_output:
+        options["stdout"] = subprocess.PIPE
+        options["stderr"] = subprocess.PIPE
+    process = subprocess.Popen(command, **options)
+    with registered_process(process):
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+            raise
+    result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+    if check and process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
+    return result
+
+
+def stop_active_processes():
+    """Stop FFmpeg children before the local server exits."""
+    with _ACTIVE_CHILDREN_LOCK:
+        processes = tuple(_ACTIVE_CHILDREN)
+    for process in processes:
+        if process.poll() is None:
+            try:
+                process.terminate()
+            except OSError:
+                continue
+    for process in processes:
+        if process.poll() is None:
+            try:
+                process.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+
+
+@lru_cache(maxsize=4)
+def video_encoder(size):
+    if sys.platform == "darwin":
+        try:
+            available = run_child(
+                ["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True,
+                timeout=10, check=False,
+            )
+            if available.returncode == 0 and "h264_videotoolbox" in available.stdout:
+                bitrate = "8M" if max(size) >= 1920 else "5M"
+                return ("-c:v", "h264_videotoolbox", "-profile:v", "high", "-b:v", bitrate,
+                        "-maxrate", bitrate, "-bufsize", "16M", "-prio_speed", "1")
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return ("-c:v", "libx264", "-preset", "veryfast", "-crf", "20")
 
 
 class PreviewRequest(BaseModel):
@@ -95,7 +170,7 @@ async def capture(script, target):
     return words
 
 
-def match_cues(script, cues, words):
+def match_cues(script, cues, words, speed=SPEED):
     # Compare letters and numbers so punctuation and contractions do not shift word offsets.
     characters = list(re.finditer(r"[^\W_]", script))
     spoken = [(char.lower(), time) for word, time in words for char in word if char.isalnum()]
@@ -108,13 +183,13 @@ def match_cues(script, cues, words):
             cursor += 1
         if cursor == len(characters):
             raise ValueError(f"Missing voiceover timing for {panel}.")
-        frame = round(spoken[cursor][1] / SPEED * FPS) if frames else 0
+        frame = round(spoken[cursor][1] / speed * FPS) if frames else 0
         frames.append((panel, max(frame, frames[-1][1] + 1) if frames else 0))
     return frames
 
 
-def audio_track(folder, script):
-    key = digest([VOICE, SPEED, script, 1])
+def audio_track(folder, script, speed=SPEED):
+    key = digest([VOICE, speed, script, 1])
     cache = folder / "audio" / key
     if not (cache / "voice.wav").is_file() or not (cache / "words.json").is_file():
         cache.parent.mkdir(parents=True, exist_ok=True)
@@ -122,8 +197,8 @@ def audio_track(folder, script):
             work = Path(temporary)
             raw = work / "raw.mp3"
             words = asyncio.run(capture_with_retry(script, raw))
-            subprocess.run(["ffmpeg", "-v", "error", "-i", str(raw), "-af", f"atempo={SPEED}",
-                            str(work / "voice.wav")], check=True, timeout=60)
+            run_child(["ffmpeg", "-v", "error", "-i", str(raw), "-af", f"atempo={speed}",
+                       str(work / "voice.wav")], check=True, timeout=60)
             raw.unlink()
             (work / "words.json").write_text(json.dumps(words))
             work.rename(cache)
@@ -204,7 +279,8 @@ def apply_watermark(canvas):
     canvas.paste(watermark, (width - watermark.width - 22, height - watermark.height - 18), watermark)
 
 
-def render(folder, source, beats, target, report, *, opening_bell=False, size=SIZE, panel_image=None, continuous_motion=True):
+def render(folder, source, beats, target, report, *, opening_bell=False):
+    size = SIZE
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise ValueError("Install FFmpeg to generate a preview.")
     if opening_bell and not BELL.is_file():
@@ -231,25 +307,23 @@ def render(folder, source, beats, target, report, *, opening_bell=False, size=SI
                 "-map", "0:v", "-map", "[a]",
             ]
         with (work / "ffmpeg.log").open("w+") as errors:
-            with subprocess.Popen([
+            encoder = subprocess.Popen([
                 "ffmpeg", "-v", "error", "-nostdin",
                 "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", f"{size[0]}x{size[1]}",
                 "-framerate", str(FPS), "-i", "pipe:0", "-i", str(audio),
                 *sound_options,
-                "-t", str(duration), "-c:v", "libx264", "-preset", "veryfast",
-                "-crf", "20", "-g", str(FPS * 2), "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-movflags", "+faststart", "preview.mp4",
-            ], cwd=work, stdin=subprocess.PIPE, stderr=errors) as encoder, ExitStack() as stack:
-                if panel_image is None:
-                    strip, current = stack.enter_context(open_strip(folder, source, exact=True))
-                    boxes = read_review(folder, current)
-                    if boxes is None:
-                        raise ValueError("Save the chapter panels first.")
-
-                    def panel_image(panel):
-                        left, top, right, bottom = boxes[int(panel[1:]) - 1]
-                        return strip.image(top, bottom, left, right)
-
+                "-t", str(duration), *video_encoder(size),
+                "-g", str(FPS * 2), "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-movflags", "+faststart", "-y", "preview.mp4",
+            ], cwd=work, stdin=subprocess.PIPE, stderr=errors)
+            with registered_process(encoder), ExitStack() as stack:
+                strip, current = stack.enter_context(open_strip(folder, source, exact=True))
+                boxes = read_review(folder, current)
+                if boxes is None:
+                    raise ValueError("Save the chapter panels first.")
+                def panel_image(panel):
+                    left, top, right, bottom = boxes[int(panel[1:]) - 1]
+                    return strip.image(top, bottom, left, right)
                 total_frames = max(frames[-1][1] + 1, round(duration * FPS))
                 try:
                     for index, (panel, frame) in enumerate(frames):
@@ -259,7 +333,7 @@ def render(folder, source, beats, target, report, *, opening_bell=False, size=SI
                         with ExitStack() as images:
                             crop = images.enter_context(panel_image(panel))
                             tall = crop.height >= 1.5 * crop.width
-                            if continuous_motion and tall:
+                            if tall:
                                 if move in ("in", "out"):
                                     move = "tall"
                                 elif move == "left":
@@ -269,26 +343,21 @@ def render(folder, source, beats, target, report, *, opening_bell=False, size=SI
                             background, layer = panel_layers(crop, size)
                             images.enter_context(background)
                             images.enter_context(layer)
-                            use_pan = continuous_motion and move in SLIDES
+                            use_pan = move in SLIDES
                             if use_pan:
                                 with ImageOps.contain(crop, (size[0] - 112, size[1])) as foreground:
                                     width, height = foreground.size
                                 aperture = ((size[0] - width) // 2, (size[1] - height) // 2, width, height)
                                 # Preserve the static shadow underneath the fixed panel window.
                                 background.paste(layer, (0, 0), layer)
-                            travel = count - 1 if continuous_motion else min(count - 1, 6 if index == 0 else 8)
                             for step in range(count):
-                                if step <= travel:
-                                    phase = step / travel if travel else 1
-                                    if not continuous_motion:
-                                        phase = phase * phase * (3 - 2 * phase)
-                                    if use_pan:
-                                        canvas = contained_pan(crop, background, aperture, move, phase)
-                                    else:
-                                        canvas = panel_frame(background, layer, move, phase)
-                                    with canvas:
-                                        pixels = canvas.tobytes()
-                                encoder.stdin.write(pixels)
+                                phase = step / (count - 1) if count > 1 else 1
+                                if use_pan:
+                                    canvas = contained_pan(crop, background, aperture, move, phase)
+                                else:
+                                    canvas = panel_frame(background, layer, move, phase)
+                                with canvas:
+                                    encoder.stdin.write(canvas.tobytes())
                                 if step % FPS == 0:
                                     report(45 + 54 * (frame + step) // total_frames)
                     encoder.stdin.close()
@@ -302,7 +371,6 @@ def render(folder, source, beats, target, report, *, opening_bell=False, size=SI
                     raise RuntimeError(errors.read() or "FFmpeg could not encode the preview.")
         (work / "preview.mp4").replace(target)
     report(100)
-    return [(panel, frame / FPS) for panel, frame in frames]
 
 
 def chapter_range(downloads, series, chapter, end_chapter):
@@ -335,30 +403,45 @@ def join_previews(clips, target):
         (work / "chapters.ffconcat").write_text(
             "ffconcat version 1.0\n" + "".join(f"file {index}.mp4\n" for index in range(len(clips)))
         )
-        subprocess.run([
+        run_child([
             "ffmpeg", "-v", "error", "-nostdin", "-f", "concat", "-i", "chapters.ffconcat",
             "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", "-movflags", "+faststart", "preview.mp4",
         ], cwd=work, check=True, capture_output=True, text=True)
         (work / "preview.mp4").replace(target)
 
 
+def saved_video(path):
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except FileNotFoundError:
+        return False
+
+
 def install(app, downloads, *, lock=None):
     if lock is None:
         lock = ChapterOperations()
+    render_guard = Lock()
     progress = None
     percent = 0
 
     def ready(series, chapter, *, first):
         selected = accepted_selection(downloads, series, chapter)
         manifest = json.loads((selected["directory"] / "manifest.json").read_text())
-        settings = [selected["key"], VOICE, SPEED, SIZE, FPS, RENDER_VERSION]
         episode_one = selected["number"] == 1
-        if episode_one and not first:
-            settings.append("no opening bell")
-        key = digest(settings)
         folder = selected["folder"]
-        target = folder / "Preview" / f"{key}.mp4"
-        return selected, manifest["source"], key, target, first and episode_one
+
+        def cached(size, render_version):
+            settings = [selected["key"], VOICE, SPEED, size, FPS, render_version]
+            if episode_one and not first:
+                settings.append("no opening bell")
+            key = digest(settings)
+            target = folder / "Preview" / f"{key}.mp4"
+            return key, target
+
+        settings = [(SIZE, RENDER_VERSION), *((size, version)
+                    for size in LEGACY_SIZES for version in LEGACY_RENDER_VERSIONS)]
+        return [(selected, manifest["source"], *cached(size, version), first and episode_one)
+                for size, version in settings]
 
     def prepare(series, chapter, end_chapter):
         chapters = chapter_range(downloads, series, chapter, end_chapter)
@@ -368,18 +451,24 @@ def install(app, downloads, *, lock=None):
                 clips.append(ready(series, folder.name, first=index == 0))
             except (ValueError, OSError) as exc:
                 raise ValueError(f"{folder.name}: {exc}") from exc
-        _, _, key, target, _ = clips[0]
-        if len(clips) > 1:
-            key = digest(["chapter range", 1, [clip[2] for clip in clips]])
-            target = target.with_name(f"{key}.mp4")
-        return clips, key, target
+        def output(group):
+            _, _, key, target, _ = group[0]
+            if len(group) > 1:
+                key = digest(["chapter range", 1, [clip[2] for clip in group]])
+                target = target.with_name(f"{key}.mp4")
+            return group, key, target
+
+        # A completed legacy video is playable as-is. New renders must use
+        # one format throughout because the join copies the encoded streams.
+        candidates = [output(group) for group in zip(*clips)]
+        return next((item for item in candidates if saved_video(item[2])), candidates[0])
 
     @app.get("/api/preview/chapter")
     def preview_chapter(series: str, chapter: str, request: Request, end_chapter: str | None = None):
         local_request(request)
         try:
             _, key, target = prepare(series, chapter, end_chapter)
-            return {"key": key, "ready": target.is_file()}
+            return {"key": key, "ready": saved_video(target)}
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
@@ -393,10 +482,19 @@ def install(app, downloads, *, lock=None):
     def generate(body: PreviewRequest, request: Request):
         nonlocal progress, percent
         local_request(request)
-        lock.acquire("rendering a preview")
+        if not render_guard.acquire(blocking=False):
+            raise HTTPException(409, "A preview is already rendering.")
+        chapter_locks = ()
         try:
             clips, key, target = prepare(body.series, body.chapter, body.end_chapter)
             if key != body.key:
+                raise HTTPException(409, "The selected chapters changed. Select them again.")
+            chapter_locks = lock.acquire_read(
+                "rendering a preview",
+                [(clip[0]["folder"].parent, clip[0]["folder"].name) for clip in clips],
+            )
+            clips, locked_key, target = prepare(body.series, body.chapter, body.end_chapter)
+            if locked_key != body.key or locked_key != key:
                 raise HTTPException(409, "The selected chapters changed. Select them again.")
             percent = 0
             progress = body.progress_id
@@ -406,10 +504,10 @@ def install(app, downloads, *, lock=None):
                 percent = max(percent, value)
                 workflow_activity.report(body.progress_id, percent)
 
-            if not target.is_file():
+            if not saved_video(target):
                 limit = 95 if len(clips) > 1 else 100
                 for index, (selected, source, _, clip, opening_bell) in enumerate(clips):
-                    if not clip.is_file():
+                    if not saved_video(clip):
                         beats = [beat for reply in selected["replies"] for beat in reply["beats"]]
                         render(selected["folder"], source, beats, clip,
                                lambda value: report(limit * (index * 100 + value) // (len(clips) * 100)), opening_bell=opening_bell)
@@ -422,13 +520,39 @@ def install(app, downloads, *, lock=None):
             raise HTTPException(400, str(exc)) from exc
         except ImportError as exc:
             raise HTTPException(503, "Run uv sync to install the voiceover dependency.") from exc
+        except HTTPException:
+            raise
+        except OSError as exc:
+            logging.exception("Could not read or write preview files")
+            if exc.errno == errno.ENOSPC:
+                raise HTTPException(507, "Your Mac is out of storage space. Free some space, then try the preview again.") from exc
+            raise HTTPException(500, "Bliss could not read or save the preview files. Check that the chapter folder is available, then retry.") from exc
+        except subprocess.TimeoutExpired as exc:
+            logging.exception("Preview tool timed out")
+            raise HTTPException(504, "The video tool took too long to respond. Try the preview again; completed chapter renders will be reused.") from exc
+        except subprocess.SubprocessError as exc:
+            logging.exception("Preview video tool failed")
+            raise HTTPException(502, "Bliss could not finish encoding the video. Check free storage and try again.") from exc
+        except RuntimeError as exc:
+            logging.exception("Preview rendering failed")
+            if "ffmpeg" in str(exc).casefold() or "encoder" in str(exc).casefold():
+                raise HTTPException(502, "Bliss could not finish encoding the video. Check free storage and try again.") from exc
+            raise HTTPException(502, "Bliss hit a problem while building the preview. Your chapter edits are safe; try again.") from exc
         except Exception as exc:
             logging.exception("Preview rendering failed")
-            raise HTTPException(502, "Could not generate the preview. Check the speech connection and try again.") from exc
+            if (isinstance(exc, TimeoutError) or exc.__class__.__module__.startswith(("aiohttp", "edge_tts"))
+                    or exc.__class__.__name__ in {"NoAudioReceived", "NoSpeechAudio"}):
+                message = "The free voice service did not return audio. Check your internet connection and try again in a few minutes."
+            else:
+                message = "Bliss hit an unexpected problem while building the preview. Your chapter edits are safe; retry, and contact support if it repeats."
+            raise HTTPException(502, message) from exc
         finally:
             progress = None
-            lock.release()
+            if chapter_locks:
+                lock.release_read(chapter_locks)
+            render_guard.release()
 
+    @app.post("/api/preview/video/{key}")
     @app.get("/api/preview/video/{key}")
     def preview_video(key: str, series: str, chapter: str, request: Request,
                       download: bool = False, end_chapter: str | None = None):
@@ -440,8 +564,10 @@ def install(app, downloads, *, lock=None):
         except ValueError as exc:
             raise HTTPException(404, str(exc)) from exc
         path = folder / "Preview" / f"{key}.mp4"
-        if not path.is_file():
+        if not saved_video(path):
             raise HTTPException(404, "Generate the preview first.")
         title = f"{chapter} to {end_chapter}" if end_chapter and end_chapter != chapter else chapter
+        if request.method == "POST":
+            return export_video(path, f"{series} - {title}.mp4")
         return FileResponse(path, media_type="video/mp4",
                             filename=f"{series} - {title}.mp4" if download else None)

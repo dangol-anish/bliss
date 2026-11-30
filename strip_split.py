@@ -16,7 +16,7 @@ SCAN_ROWS = 2048
 OUTPUT_DIR = "Split Strip"
 
 
-def safe_rows(strip, boxes):
+def safe_rows(strip, boxes, report_progress=None):
     black = bytes(PAGE_WIDTH * 3)
     white = bytes([255]) * len(black)
     near_black = bytes(range(17))
@@ -30,7 +30,9 @@ def safe_rows(strip, boxes):
     tones = bytearray(strip.height)
     exact = bytearray(strip.height)
     stride = PAGE_WIDTH * 3
-    for top in range(0, strip.height, SCAN_ROWS):
+    bands = range(0, strip.height, SCAN_ROWS)
+    total_bands = max(1, (strip.height + SCAN_ROWS - 1) // SCAN_ROWS)
+    for band_index, top in enumerate(bands, 1):
         with strip.image(top, min(top + SCAN_ROWS, strip.height)) as image:
             pixels = image.tobytes()
         for offset in range(0, len(pixels), stride):
@@ -42,6 +44,8 @@ def safe_rows(strip, boxes):
                 tones[y] = 1
             elif not row.translate(None, near_white):
                 tones[y] = 2
+        if report_progress is not None:
+            report_progress(60 * band_index / total_bands)
 
     def cuts_in_bands(rows):
         start = 0
@@ -102,10 +106,10 @@ def choose_cuts(rows, exact, height, minimum, maximum):
     return [*cuts, height]
 
 
-def split_plan(strip, source, boxes, minimum, maximum):
+def split_plan(strip, source, boxes, minimum, maximum, report_progress=None):
     if minimum > maximum:
         raise ValueError("Minimum height must be at or below maximum height.")
-    rows, exact = safe_rows(strip, boxes)
+    rows, exact = safe_rows(strip, boxes, report_progress)
     cuts = choose_cuts(rows, exact, strip.height, minimum, maximum)
     sections = []
     for index, (top, bottom) in enumerate(zip(cuts, cuts[1:]), 1):
@@ -123,17 +127,19 @@ def split_plan(strip, source, boxes, minimum, maximum):
             "minimum": minimum, "maximum": maximum, "sections": sections}
 
 
-def save_split(folder, strip, boxes, plan):
+def save_split(folder, strip, boxes, plan, report_progress=None):
     root = folder / OUTPUT_DIR
     root.mkdir(exist_ok=True)
     revision = root / plan["id"][:16]
     if revision.is_dir():
+        if report_progress is not None:
+            report_progress(100)
         return revision
     font = ImageFont.load_default(size=22)
     with TemporaryDirectory(prefix=".split-", dir=root) as temporary:
         staging = Path(temporary) / "images"
         staging.mkdir()
-        for section in plan["sections"]:
+        for index, section in enumerate(plan["sections"], 1):
             top, bottom = section["top"], section["bottom"]
             with strip.image(top, bottom) as image:
                 draw = ImageDraw.Draw(image)
@@ -153,6 +159,8 @@ def save_split(folder, strip, boxes, plan):
                     image.save(output, quality=95, subsampling=0)
                 else:
                     image.save(output)
+            if report_progress is not None:
+                report_progress(60 + 40 * index / len(plan["sections"]))
         (staging / "manifest.json").write_text(json.dumps(plan, indent=2) + "\n")
         staging.rename(revision)
     return revision

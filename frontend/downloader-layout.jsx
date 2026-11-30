@@ -1,20 +1,41 @@
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { ChapterBatch } from "./chapter-batch.jsx";
-import { Backup } from "./backup.jsx";
+import { Clapperboard, Download, Eye, PanelsTopLeft, Power, Radio } from "lucide-react";
 import { Button } from "./ui/button";
-import { Input } from "./ui/input";
-import { Label } from "./ui/label";
+import { ChapterWorkflow } from "./chapter-workflow.jsx";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarSeparator,
+  SidebarTrigger,
+  useSidebar,
+} from "./ui/sidebar.tsx";
 import { Narration } from "./narration.jsx";
 import { RecapPreview } from "./recap-preview.jsx";
 import { Panels } from "./panels.jsx";
-import { SplitStrip } from "./split-strip.jsx";
-import { Shorts } from "./shorts.jsx";
-import { Stitch } from "./stitch.jsx";
+import { GeminiHandoff } from "./gemini-handoff.jsx";
+import { EnzoAudio } from "./enzo-audio.jsx";
+import { ShortVideo } from "./short-video.jsx";
 import { WorkflowActivity } from "./workflow-activity.jsx";
+import { SystemControl } from "./system-control.jsx";
 
 const workspaceClass = "min-w-0 flex-1 px-1 py-4 sm:px-5 sm:py-6";
+
+const primarySections = [
+  { href: "#downloader", label: "Download & Prepare", icon: Download },
+  { href: "#panels", label: "Panels", icon: PanelsTopLeft },
+  { href: "#narration", label: "Narration", icon: Radio },
+  { href: "#preview", label: "Preview", icon: Eye },
+  { href: "#shorts", label: "Shorts", icon: Clapperboard },
+];
 
 function subscribeToStep(callback) {
   window.addEventListener("hashchange", callback);
@@ -23,142 +44,150 @@ function subscribeToStep(callback) {
 
 function currentStep() {
   const hash = window.location.hash;
-  return ["#stitch", "#panels", "#split-strip", "#narration", "#preview", "#shorts", "#backup"].includes(hash) ? hash : "#downloader";
+  if (["#gemini-handoff", "#enzo-audio", "#short-video"].includes(hash)) return "#shorts";
+  return ["#panels", "#narration", "#preview", "#shorts", "#system"].includes(hash) ? hash : "#downloader";
 }
 
-function DownloadRows() {
-  const nextRow = useRef(1);
-  const [rows, setRows] = useState([0]);
+function WorkflowSidebar({ step }) {
+  const { isMobile, setOpenMobile } = useSidebar();
+  const systemSelected = step === "#system";
+  const closeMobile = () => { if (isMobile) setOpenMobile(false); };
 
   return (
-    <>
-      {rows.map(id => (
-        <fieldset key={id} data-download-row className="grid min-w-0 gap-2 border-b border-white/10 pb-3">
-          <div className="flex items-end gap-2">
-            <div className="grid min-w-0 flex-1 gap-2">
-              <Label htmlFor={`series-url-${id}`}>Series link</Label>
-              <Input id={`series-url-${id}`} name="url" inputMode="url" autoComplete="off"
-                required maxLength={2048} placeholder="Webtoon or Weeb Central" />
-            </div>
-            {rows.length > 1 && (
-              <Button type="button" variant="ghost" aria-label="Remove series"
-                onClick={() => setRows(current => current.filter(row => row !== id))}>Remove</Button>
-            )}
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div className="grid min-w-0 gap-2">
-              <Label htmlFor={`chapter-start-${id}`}>From</Label>
-              <Input id={`chapter-start-${id}`} name="start" type="number" min={1} step={1} placeholder="First" />
-            </div>
-            <div className="grid min-w-0 gap-2">
-              <Label htmlFor={`chapter-end-${id}`}>To</Label>
-              <Input id={`chapter-end-${id}`} name="end" type="number" min={1} step={1} placeholder="Last" />
-            </div>
-          </div>
-        </fieldset>
-      ))}
-      <p className="text-xs text-muted-foreground">Positions count from the first listed chapter.</p>
-      <Button type="button" variant="outline" className="justify-self-start" onClick={() => {
-        const id = nextRow.current++;
-        setRows(current => [...current, id]);
-      }}>Add Series</Button>
-    </>
+    <Sidebar collapsible="icon" variant="floating" aria-label="Bliss workflow navigation">
+      <SidebarHeader>
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton asChild size="lg" tooltip="Bliss" className="justify-center">
+              <a href="#downloader" aria-label="Bliss — Download & Prepare" onClick={closeMobile}>
+                <img src="/app-assets/bliss-logo.png" alt="" className="size-6 shrink-0 object-contain" />
+                <span className="group-data-[collapsible=icon]:hidden">Bliss</span>
+              </a>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarHeader>
+      <SidebarContent>
+        <SidebarGroup className="px-2 py-1">
+          <SidebarMenu aria-label="Workflow">
+            {primarySections.map(({ href, label, icon: Icon }) => {
+              const active = step === href;
+              return (
+                <SidebarMenuItem key={href}>
+                  <SidebarMenuButton asChild isActive={active} tooltip={label}
+                    className="h-10 justify-center rounded-full data-[active=true]:bg-white data-[active=true]:text-neutral-950 data-[active=true]:hover:bg-white group-data-[collapsible=icon]:size-8!">
+                    <a href={href} aria-label={label} aria-current={active ? "page" : undefined} onClick={closeMobile}>
+                      <Icon aria-hidden="true" />
+                      <span className="group-data-[collapsible=icon]:hidden">{label}</span>
+                    </a>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              );
+            })}
+          </SidebarMenu>
+        </SidebarGroup>
+      </SidebarContent>
+      <SidebarFooter className="gap-2">
+        <SidebarSeparator />
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton asChild isActive={systemSelected} tooltip="System & Stop"
+              className="h-10 justify-center rounded-full data-[active=true]:bg-white data-[active=true]:text-neutral-950 data-[active=true]:hover:bg-white group-data-[collapsible=icon]:size-8!">
+              <a href="#system" aria-label="System & Stop" aria-current={systemSelected ? "page" : undefined} onClick={closeMobile}>
+                <Power aria-hidden="true" />
+                <span className="group-data-[collapsible=icon]:hidden">System &amp; Stop</span>
+              </a>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarFooter>
+    </Sidebar>
   );
 }
 
 function DownloaderLayout() {
   const step = useSyncExternalStore(subscribeToStep, currentStep);
-  const stitchSelected = step === "#stitch";
+  const [shortsTab, setShortsTab] = useState(() => new URLSearchParams(window.location.search).has("short") ? "short-video" : "gemini-handoff");
+  useEffect(() => {
+    function selectLinkedTab() {
+      const hash = window.location.hash.slice(1);
+      if (["gemini-handoff", "enzo-audio", "short-video"].includes(hash)) setShortsTab(hash);
+    }
+    selectLinkedTab();
+    return subscribeToStep(selectLinkedTab);
+  }, []);
+  useEffect(() => {
+    const pageNames = {
+      "#downloader": "Downloader",
+      "#panels": "Panels",
+      "#narration": "Narration",
+      "#preview": "Preview",
+      "#shorts": "Shorts",
+      "#system": "System & Stop",
+    };
+    document.title = `${pageNames[step] || "Downloader"} | Bliss`;
+  }, [step]);
   const panelsSelected = step === "#panels";
   const previewSelected = step === "#preview";
   const narrationSelected = step === "#narration";
   const shortsSelected = step === "#shorts";
-  const backupSelected = step === "#backup";
-  const splitSelected = step === "#split-strip";
+  const systemSelected = step === "#system";
 
   return (
-    <>
-      <aside className="w-32 shrink-0 rounded-2xl border border-white/10 bg-neutral-950/90 p-2 backdrop-blur-xl sm:w-48 sm:p-3">
-        <div className="flex items-center gap-2.5 px-2.5 py-3 text-sm font-semibold">
-          <img src="/app-assets/bliss-logo.png" alt="" className="size-7 object-contain" />
-          <span>Bliss</span>
-        </div>
-        <nav aria-label="Workflow" className="grid gap-1">
-          <Button asChild variant={step === "#downloader" ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#downloader" aria-current={step === "#downloader" ? "page" : undefined}>Downloader</a>
-          </Button>
-          <Button asChild variant={stitchSelected ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#stitch" aria-current={stitchSelected ? "page" : undefined}>Stitch</a>
-          </Button>
-          <Button asChild variant={panelsSelected ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#panels" aria-current={panelsSelected ? "page" : undefined}>Panels</a>
-          </Button>
-          <Button asChild variant={splitSelected ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#split-strip" aria-current={splitSelected ? "page" : undefined}>Split Strip</a>
-          </Button>
-          <Button asChild variant={narrationSelected ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#narration" aria-current={narrationSelected ? "page" : undefined}>Narration</a>
-          </Button>
-          <Button asChild variant={previewSelected ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#preview" aria-current={previewSelected ? "page" : undefined}>Preview</a>
-          </Button>
-          <Button asChild variant={shortsSelected ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#shorts" aria-current={shortsSelected ? "page" : undefined}>Shorts</a>
-          </Button>
-          <Button asChild variant={backupSelected ? "secondary" : "ghost"} className="w-full justify-start">
-            <a href="#backup" aria-current={backupSelected ? "page" : undefined}>Backup</a>
-          </Button>
-        </nav>
-        <WorkflowActivity />
-      </aside>
-      <main hidden={step !== "#downloader"} aria-label="Downloader" className={workspaceClass}>
-        <form id="download-form" className="grid max-w-lg gap-4">
-          <fieldset id="download-rows" className="grid min-w-0 gap-4">
-            <DownloadRows />
-          </fieldset>
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit">Download</Button>
-            <Button type="button" id="open-folder" variant="outline">Open Folder</Button>
-            <Button type="button" id="cancel-download" variant="ghost" disabled>Cancel</Button>
-          </div>
-          <p id="download-status" role="status" className="text-sm text-muted-foreground" />
-        </form>
+    <SidebarProvider defaultOpen={false} className={step === "#downloader" || step === "#panels"
+      ? "min-h-0 h-[calc(100dvh-1rem)] sm:h-[calc(100dvh-1.5rem)]"
+      : "min-h-[calc(100dvh-1rem)] sm:min-h-[calc(100dvh-1.5rem)]"}>
+      <WorkflowSidebar step={step} />
+      <WorkflowActivity />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex h-10 shrink-0 items-center px-1 md:hidden">
+          <SidebarTrigger aria-label="Open workflow navigation" />
+        </header>
+      <main hidden={step !== "#downloader"} aria-label="Download and prepare" className={`${workspaceClass} flex flex-col`}>
+        <ChapterWorkflow />
       </main>
-      <main hidden={!panelsSelected} aria-label="Panels" className={`${workspaceClass} h-[calc(100dvh-4rem)] sm:h-[calc(100dvh-4.5rem)]`}>
+      <main hidden={!panelsSelected} aria-label="Panels" className={`${workspaceClass} min-h-0 overflow-hidden`}>
         <Panels active={panelsSelected} />
       </main>
-      {splitSelected && (
-        <main aria-label="Split Strip" className={`${workspaceClass} h-[calc(100dvh-4rem)] sm:h-[calc(100dvh-4.5rem)]`}>
-          <div className="mb-3"><ChapterBatch section="split-strip" /></div>
-          <SplitStrip />
-        </main>
-      )}
       {narrationSelected && (
         <main aria-label="Narration" className={workspaceClass}>
-          <div className="mb-3"><ChapterBatch section="narration" /></div>
           <Narration />
         </main>
       )}
       {previewSelected && (
         <main aria-label="Preview" className={workspaceClass}>
-          <div className="mb-3"><ChapterBatch section="preview" /></div>
           <RecapPreview />
         </main>
       )}
-      {shortsSelected && <main aria-label="Shorts" className={workspaceClass}><Shorts /></main>}
-      {backupSelected && (
-        <main aria-label="Backup" className={workspaceClass}>
-          <div className="mb-3"><ChapterBatch section="backup" /></div>
-          <Backup />
+      {shortsSelected && (
+        <main aria-label="Shorts" className={workspaceClass}>
+          <div className="mb-3 grid gap-3">
+            <h1 className="text-xl font-semibold leading-tight">Shorts</h1>
+            <div className="flex flex-wrap gap-1" role="group" aria-label="Shorts workflow">
+              {[
+                ["gemini-handoff", "Gemini Handoff"],
+                ["enzo-audio", "Enzo Audio"],
+                ["short-video", "Short Video"],
+              ].map(([id, label]) => (
+                <Button key={id} type="button" size="sm" variant={shortsTab === id ? "secondary" : "ghost"}
+                  aria-pressed={shortsTab === id} onClick={() => setShortsTab(id)}>{label}</Button>
+              ))}
+            </div>
+          </div>
+          <section hidden={shortsTab !== "gemini-handoff"} aria-label="Gemini Handoff">
+            <GeminiHandoff />
+          </section>
+          <section hidden={shortsTab !== "enzo-audio"} aria-label="Enzo Audio">
+            <EnzoAudio />
+          </section>
+          <section hidden={shortsTab !== "short-video"} aria-label="Short Video">
+            <ShortVideo active={shortsTab === "short-video"} />
+          </section>
         </main>
       )}
-      {stitchSelected && (
-        <main aria-label="Stitch" className={workspaceClass}>
-          <div className="mb-3"><ChapterBatch section="stitch" /></div>
-          <Stitch />
-        </main>
-      )}
-    </>
+      {systemSelected && <main aria-label="System and stop Bliss" className={workspaceClass}><SystemControl /></main>}
+      </div>
+    </SidebarProvider>
   );
 }
 

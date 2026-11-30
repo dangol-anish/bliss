@@ -1,0 +1,11 @@
+{
+  "pair_iou": 0.1,
+  "pair_coverage": 0.3,
+  "pair_purity": 0.3,
+  "match_iou": 0.5,
+  "correct_coverage": 0.97,
+  "correct_purity": 0.95,
+  "split_fragment_purity": 0.8,
+  "split_union_coverage": 0.9,
+  "merge_coverage": 0.8
+}

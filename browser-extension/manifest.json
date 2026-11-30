@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Bliss Narration",
-  "version": "0.6.6",
+  "version": "0.7.2",
   "minimum_chrome_version": "120",
   "description": "Connect an explicitly selected AI Studio tab to your local Bliss narration queue.",
   "permissions": [
@@ -25,9 +25,20 @@
         "https://aistudio.google.com/*"
       ],
       "js": [
-        "studio.js"
+        "studio.js",
+        "audio.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://aistudio.google.com/*"
+      ],
+      "js": [
+        "audio-download.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
     }
   ]
 }

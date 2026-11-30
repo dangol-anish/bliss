@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { apiRequest } from "./api.js";
 
 export function WorkflowActivity() {
   const [operations, setOperations] = useState([]);
@@ -9,12 +10,10 @@ export function WorkflowActivity() {
     let previous = [];
     async function poll() {
       try {
-        const response = await fetch("/api/workflow/active", {
+        const active = await apiRequest("/api/workflow/active", {
           signal: controller.signal,
           cache: "no-store",
-        });
-        if (!response.ok) return;
-        const active = await response.json();
+        }, "Bliss could not refresh background activity.");
         if (controller.signal.aborted) return;
         const ids = new Set(active.map(operation => operation.id));
         for (const stage of new Set(previous.filter(operation => !ids.has(operation.id))
@@ -40,7 +39,7 @@ export function WorkflowActivity() {
   return <ul aria-label="Active operations" className="mt-3 grid gap-2 border-t border-white/10 px-2 pt-3 text-xs text-muted-foreground">
     {operations.map(({ id, stage, label, percent, series, chapter, end_chapter }) =>
       <li key={id}>
-        <a href={`#${stage}`} className="block break-words hover:text-white">
+        <a href={`#${stage === "chapter-workflow" ? "downloader" : stage}`} className="block break-words hover:text-white">
           {label}{Number.isInteger(percent) ? ` · ${percent}%` : ""}
           {series && <span className="block">{series} · {chapter}{end_chapter && end_chapter !== chapter ? `–${end_chapter}` : ""}</span>}
         </a>

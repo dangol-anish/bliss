@@ -6,7 +6,7 @@ export PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
 
 url=http://127.0.0.1:8000/
 bliss_ready() {
-  curl -fs --max-time 1 "$url" | grep -Fq '<title>Bliss</title>'
+  curl -fs --max-time 1 "$url" | grep -Fq '<div id="app"'
 }
 
 if bliss_ready; then
@@ -33,7 +33,7 @@ log_file="$log_dir/server.log"
 label=local.bliss.server
 launchctl remove "$label" 2>/dev/null || true
 launchctl submit -l "$label" -o "$log_file" -e "$log_file" -- \
-  /bin/bash -c 'cd -- "$1" && export PATH="$2" && exec /usr/bin/caffeinate -dis .venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port 8000' \
+  /bin/bash -c 'cd -- "$1" && export PATH="$2" && exec /usr/bin/caffeinate -is .venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port 8000' \
   bliss "$PWD" "$PATH"
 
 for ((attempt = 0; attempt < 120; attempt++)); do
